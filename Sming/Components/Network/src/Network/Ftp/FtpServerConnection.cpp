@@ -132,7 +132,7 @@ void FtpServerConnection::cmdPort(const String& data)
 	int last = getSplitterPos(data, ',', 4);
 	if(last < 0) {
 		response(550); // Invalid arguments
-					   //return;
+		return;
 	}
 	int ipEnd = getSplitterPos(data, ',', 3);
 	String sip = data.substring(0, ipEnd);
