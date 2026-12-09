@@ -288,7 +288,7 @@ void FtpServerConnection::onCommand(String cmd, String data)
 
 	case Command::SIZE: {
 		auto path = resolvePath(data.c_str());
-		if(!checkFileAccess(cwd.c_str(), IFS::OpenFlag::Read)) {
+		if(!checkFileAccess(path.c_str(), IFS::OpenFlag::Read)) {
 			break;
 		}
 		auto fs = getFileSystem();
@@ -304,7 +304,7 @@ void FtpServerConnection::onCommand(String cmd, String data)
 
 	case Command::DELE: {
 		String path = resolvePath(data.c_str());
-		if(!checkFileAccess(cwd.c_str(), IFS::OpenFlag::Write | IFS::OpenFlag::Truncate)) {
+		if(!checkFileAccess(path.c_str(), IFS::OpenFlag::Write | IFS::OpenFlag::Truncate)) {
 			break;
 		}
 		auto fs = getFileSystem();
