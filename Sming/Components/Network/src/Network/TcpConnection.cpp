@@ -417,7 +417,11 @@ err_t TcpConnection::internalOnConnected(err_t err)
 		}
 	}
 
-	err_t res = onConnected(err);
+	err_t res;
+	{
+		CallbackScope scope(*this);
+		res = onConnected(err);
+	}
 	checkSelfFree();
 	debug_tcp_ext("<connected");
 	return res;
@@ -488,30 +492,37 @@ err_t TcpConnection::internalOnReceive(pbuf* p, err_t err)
 				return ERR_ABRT;
 			}
 
-			if(isConnecting && ssl->isConnected()) {
-				err = onConnected(ERR_OK);
-			} else if(len != 0) {
-				// Proceed with received decrypted data
-				pbufOut.payload = output;
-				pbufOut.tot_len = len;
-				pbufOut.len = len;
-				err = onReceive(&pbufOut);
+			{
+				CallbackScope scope(*this);
+				if(isConnecting && ssl->isConnected()) {
+					err = onConnected(ERR_OK);
+				} else if(len != 0) {
+					// Proceed with received decrypted data
+					pbufOut.payload = output;
+					pbufOut.tot_len = len;
+					pbufOut.len = len;
+					err = onReceive(&pbufOut);
+				}
 			}
 
-			if(err < 0) {
+			if(err < 0 || tcp == nullptr) {
 				break;
 			}
 		}
 
 	} else {
+		CallbackScope scope(*this);
 		err = onReceive(p);
 	}
 
 	if(p != nullptr) {
 		pbuf_free(p);
 		checkSelfFree();
+	} else if(tcp != nullptr) {
+		close(); // May destroy this object
 	} else {
-		close();
+		// Connection was closed by onReceive()
+		checkSelfFree();
 	}
 
 	debug_tcp_ext("<receive");
@@ -521,7 +532,11 @@ err_t TcpConnection::internalOnReceive(pbuf* p, err_t err)
 err_t TcpConnection::internalOnSent(uint16_t len)
 {
 	sleep = 0;
-	err_t res = onSent(len);
+	err_t res;
+	{
+		CallbackScope scope(*this);
+		res = onSent(len);
+	}
 	checkSelfFree();
 	debug_tcp_ext("<sent");
 	return res;
@@ -542,10 +557,12 @@ err_t TcpConnection::staticOnPoll(void* arg, tcp_pcb* tcp)
 err_t TcpConnection::internalOnPoll()
 {
 	sleep++;
-	err_t res = onPoll();
-	if(res == ERR_OK) {
-		checkSelfFree();
+	err_t res;
+	{
+		CallbackScope scope(*this);
+		res = onPoll();
 	}
+	checkSelfFree();
 	debug_tcp_ext("<poll");
 	return res;
 }
@@ -553,7 +570,10 @@ err_t TcpConnection::internalOnPoll()
 void TcpConnection::internalOnError(err_t err)
 {
 	tcp = nullptr; // IMPORTANT. No available connection after error!
-	onError(err);
+	{
+		CallbackScope scope(*this);
+		onError(err);
+	}
 	checkSelfFree();
 	debug_tcp_ext("<error");
 }
