@@ -220,10 +220,37 @@ private:
 
 	void checkSelfFree()
 	{
-		if(tcp == nullptr && autoSelfDestruct) {
+		if(tcp == nullptr && autoSelfDestruct && callbackDepth == 0) {
 			delete this;
 		}
 	}
+
+	/**
+	 * @brief Defers self-destruction whilst an LWIP callback is being handled
+	 *
+	 * The handler may close the connection (e.g. `TcpClient::onSent()` with `closeAfterSent`).
+	 * The object must not be destroyed until the handler has returned, as the caller still
+	 * needs it. The caller is responsible for calling `checkSelfFree()` afterwards.
+	 */
+	class CallbackScope
+	{
+	public:
+		explicit CallbackScope(TcpConnection& connection) : connection(connection)
+		{
+			++connection.callbackDepth;
+		}
+
+		~CallbackScope()
+		{
+			--connection.callbackDepth;
+		}
+
+		CallbackScope(const CallbackScope&) = delete;
+		CallbackScope& operator=(const CallbackScope&) = delete;
+
+	private:
+		TcpConnection& connection;
+	};
 
 protected:
 	tcp_pcb* tcp = nullptr;
@@ -231,6 +258,7 @@ protected:
 	uint16_t timeOut = USHRT_MAX; ///< By default a TCP connection does not have a time out
 	bool canSend = true;
 	bool autoSelfDestruct = true;
+	uint8_t callbackDepth = 0; ///< Non-zero whilst handling LWIP callbacks, see `CallbackScope`
 	Ssl::Session* ssl = nullptr;
 	Ssl::Session::InitDelegate sslInit;
 	bool useSsl = false;
