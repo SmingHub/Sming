@@ -132,7 +132,7 @@ void FtpServerConnection::cmdPort(const String& data)
 	int last = getSplitterPos(data, ',', 4);
 	if(last < 0) {
 		response(550); // Invalid arguments
-					   //return;
+		return;
 	}
 	int ipEnd = getSplitterPos(data, ',', 3);
 	String sip = data.substring(0, ipEnd);
@@ -288,7 +288,7 @@ void FtpServerConnection::onCommand(String cmd, String data)
 
 	case Command::SIZE: {
 		auto path = resolvePath(data.c_str());
-		if(!checkFileAccess(cwd.c_str(), IFS::OpenFlag::Read)) {
+		if(!checkFileAccess(path.c_str(), IFS::OpenFlag::Read)) {
 			break;
 		}
 		auto fs = getFileSystem();
@@ -304,7 +304,7 @@ void FtpServerConnection::onCommand(String cmd, String data)
 
 	case Command::DELE: {
 		String path = resolvePath(data.c_str());
-		if(!checkFileAccess(cwd.c_str(), IFS::OpenFlag::Write | IFS::OpenFlag::Truncate)) {
+		if(!checkFileAccess(path.c_str(), IFS::OpenFlag::Write | IFS::OpenFlag::Truncate)) {
 			break;
 		}
 		auto fs = getFileSystem();

@@ -24,7 +24,7 @@
         },
         {
             // These files won't be readable locally, the client will have to un-compress them
-            "mask": "/Network/Mqtt/*",
+            "mask": "/Network/src/*",
             "compress": "gzip"
         },
         {

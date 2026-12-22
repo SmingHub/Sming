@@ -28,6 +28,11 @@ Flash to your device::
 
 You should be able to connect using an FTP client:
 
-   ftp ipaddress
+   ftp -A ipaddress
 
 and when prompted log in with one of the above usernames.
+
+.. note::
+
+   Implementation requires use of Active mode for data transfers,
+   hence the `-A` option. Passive mode is not supported.
