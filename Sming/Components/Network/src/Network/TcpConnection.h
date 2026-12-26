@@ -165,6 +165,15 @@ protected:
 	void initialize(tcp_pcb* pcb);
 	bool internalConnect(IpAddress addr, uint16_t port);
 
+	/**
+	 * @brief Release the owned `tcp_pcb` immediately
+	 *
+	 * Detaches all LWIP callbacks and calls `tcp_close()` (falling back to `tcp_abort()`
+	 * on error). Used by synchronous error paths in `connect()`/`listen()` where the
+	 * connection never became usable and no `onClosed()` notification should be fired.
+	 */
+	void freePcb();
+
 	bool sslCreateSession();
 
 	/**
@@ -215,8 +224,11 @@ protected:
 	void internalOnDnsResponse(const char* name, LWIP_IP_ADDR_T* ipaddr, int port);
 
 private:
+	struct DnsLookup;
+
 	static err_t staticOnPoll(void* arg, tcp_pcb* tcp);
 	static void closeTcpConnection(tcp_pcb* tpcb);
+	static void staticDnsResponse(const char* name, LWIP_IP_ADDR_T* ipaddr, void* arg);
 
 	void checkSelfFree()
 	{
@@ -265,6 +277,7 @@ protected:
 
 private:
 	TcpConnectionDestroyedDelegate destroyedDelegate = nullptr;
+	DnsLookup* dnsLookup = nullptr; ///< In-flight hostname resolution (nullptr if none)
 };
 
 /** @} */

@@ -26,9 +26,22 @@
 #define debug_tcp_ext(fmt, ...) debug_none(fmt, ##__VA_ARGS__)
 #endif
 
+struct TcpConnection::DnsLookup {
+	TcpConnection* con;
+	int port;
+};
+
 TcpConnection::~TcpConnection()
 {
 	autoSelfDestruct = false;
+
+	// A hostname lookup may still be in flight. Mark it cancelled so the LWIP
+	// callback skips the user handler and simply frees the lookup object.
+	if(dnsLookup != nullptr) {
+		dnsLookup->con = nullptr;
+		dnsLookup = nullptr;
+	}
+
 	close();
 
 	delete ssl;
@@ -38,6 +51,40 @@ TcpConnection::~TcpConnection()
 	if(destroyedDelegate) {
 		destroyedDelegate(*this);
 	}
+}
+
+void TcpConnection::freePcb()
+{
+	if(tcp == nullptr) {
+		return;
+	}
+
+	auto pcb = tcp;
+	tcp = nullptr;
+
+	tcp_arg(pcb, nullptr);
+	tcp_sent(pcb, nullptr);
+	tcp_recv(pcb, nullptr);
+	tcp_err(pcb, nullptr);
+	tcp_poll(pcb, nullptr, 0);
+	tcp_accept(pcb, nullptr);
+
+	if(tcp_close(pcb) != ERR_OK) {
+		tcp_abort(pcb);
+	}
+}
+
+void TcpConnection::staticDnsResponse(const char* name, LWIP_IP_ADDR_T* ipaddr, void* arg)
+{
+	auto look = static_cast<DnsLookup*>(arg);
+	if(look == nullptr) {
+		return;
+	}
+	if(look->con != nullptr) {
+		look->con->dnsLookup = nullptr;
+		look->con->internalOnDnsResponse(name, ipaddr, look->port);
+	}
+	delete look;
 }
 
 bool TcpConnection::sslCreateSession()
@@ -62,6 +109,11 @@ bool TcpConnection::sslCreateSession()
 
 bool TcpConnection::connect(const String& server, int port, bool useSsl)
 {
+	if(dnsLookup != nullptr) {
+		debug_tcp_e("connect: DNS lookup already in progress");
+		return false;
+	}
+
 	if(tcp == nullptr) {
 		auto tcpNew = tcp_new();
 		if(tcpNew == nullptr) {
@@ -71,11 +123,10 @@ bool TcpConnection::connect(const String& server, int port, bool useSsl)
 		initialize(tcpNew);
 	}
 
-	ip_addr_t addr;
-
 	this->useSsl = useSsl;
 	if(useSsl) {
 		if(!sslCreateSession()) {
+			freePcb();
 			return false;
 		}
 		ssl->hostName = server;
@@ -84,38 +135,39 @@ bool TcpConnection::connect(const String& server, int port, bool useSsl)
 	debug_tcp_d("connect to \"%s:%d\"", server.c_str(), port);
 	canSend = false; // Wait for connection
 
-	struct DnsLookup {
-		TcpConnection* con;
-		int port;
-	};
-	DnsLookup* look = new DnsLookup{this, port};
-	err_t dnslook = dns_gethostbyname(
-		server.c_str(), &addr,
-		[](const char* name, LWIP_IP_ADDR_T* ipaddr, void* arg) {
-			auto dlook = static_cast<DnsLookup*>(arg);
-			if(dlook != nullptr) {
-				dlook->con->internalOnDnsResponse(name, ipaddr, dlook->port);
-				delete dlook;
-			}
-		},
-		look);
+	ip_addr_t addr;
+	dnsLookup = new DnsLookup{this, port};
+	err_t dnslook = dns_gethostbyname(server.c_str(), &addr, staticDnsResponse, dnsLookup);
 	if(dnslook == ERR_INPROGRESS) {
 		// Operation pending - see internalOnDnsResponse()
 		return true;
 	}
-	delete look;
 
-	return (dnslook == ERR_OK) ? internalConnect(addr, port) : false;
+	// Synchronous resolve or error: the lookup object is no longer needed.
+	delete dnsLookup;
+	dnsLookup = nullptr;
+
+	if(dnslook != ERR_OK) {
+		freePcb();
+		return false;
+	}
+	return internalConnect(addr, port);
 }
 
 bool TcpConnection::connect(IpAddress addr, uint16_t port, bool useSsl)
 {
 	if(tcp == nullptr) {
-		initialize(tcp_new());
+		auto tcpNew = tcp_new();
+		if(tcpNew == nullptr) {
+			debug_e("Out of TCP connections");
+			return false;
+		}
+		initialize(tcpNew);
 	}
 
 	this->useSsl = useSsl;
 	if(useSsl && !sslCreateSession()) {
+		freePcb();
 		return false;
 	}
 
@@ -283,17 +335,19 @@ void TcpConnection::close()
 		ssl->close();
 	}
 
-	if(tcp == nullptr) {
-		return;
+	if(tcp != nullptr) {
+		debug_tcp_d("connection closing");
+
+		tcp_poll(tcp, staticOnPoll, 1);
+		tcp_arg(tcp, nullptr); // reset pointer to close connection on next callback
+		tcp = nullptr;
+
+		onClosed();
 	}
-	debug_tcp_d("connection closing");
 
-	tcp_poll(tcp, staticOnPoll, 1);
-	tcp_arg(tcp, nullptr); // reset pointer to close connection on next callback
-	tcp = nullptr;
-
-	onClosed();
-
+	// Always evaluate the self-destruct condition: close() is also reached from
+	// error-handling paths after the pcb has already been released, and the
+	// autoSelfDestruct contract requires `delete this` to happen there too.
 	checkSelfFree();
 }
 
@@ -462,10 +516,13 @@ err_t TcpConnection::internalOnReceive(pbuf* p, err_t err)
 			tcp_recved(tcp, p->tot_len);
 			pbuf_free(p);
 		}
-		closeTcpConnection(tcp); // ??
+		closeTcpConnection(tcp); // detach + tcp_close; pcb is gone after this
 		tcp = nullptr;
-		onError(err);
-		//close();
+		{
+			CallbackScope scope(*this);
+			onError(err);
+		}
+		checkSelfFree();
 		return err == ERR_ABRT ? ERR_ABRT : ERR_OK;
 	}
 
@@ -487,8 +544,8 @@ err_t TcpConnection::internalOnReceive(pbuf* p, err_t err)
 			uint8_t* output;
 			int len = ssl->read(input, output);
 			if(len < 0) {
+				pbuf_free(p); // close() below defers pcb release; pbuf must be freed now
 				close();
-				closeTcpConnection(tcp);
 				return ERR_ABRT;
 			}
 
@@ -585,13 +642,20 @@ void TcpConnection::internalOnDnsResponse([[maybe_unused]] const char* name, LWI
 		debug_tcp_d("DNS record found: %s = %s", name, ip.toString().c_str());
 
 		internalConnect(ip, port);
-	} else {
+		return;
+	}
+
 #ifdef NETWORK_DEBUG
-		debug_tcp_d("DNS record _not_ found: %s", name);
+	debug_tcp_d("DNS record _not_ found: %s", name);
 #endif
 
+	// Fire user notifications under CallbackScope so a re-entry (e.g. the user
+	// starting a new connection from onClosed()) does not free us mid-call.
+	{
+		CallbackScope scope(*this);
 		closeTcpConnection(tcp);
 		tcp = nullptr;
 		close();
 	}
+	checkSelfFree();
 }

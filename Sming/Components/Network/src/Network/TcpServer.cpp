@@ -34,17 +34,32 @@ void TcpServer::setKeepAlive(uint16_t seconds)
 bool TcpServer::listen(int port, bool useSsl)
 {
 	if(tcp == nullptr) {
-		initialize(tcp_new());
+		auto tcpNew = tcp_new();
+		if(tcpNew == nullptr) {
+			debug_e("TcpServer::listen: out of TCP connections");
+			return false;
+		}
+		initialize(tcpNew);
 	}
 
 	err_t res = tcp_bind(tcp, IP_ADDR_ANY, port);
 	if(res != ERR_OK) {
-		return res;
+		debug_e("TcpServer::listen: tcp_bind failed (%d)", res);
+		freePcb();
+		return false;
 	}
 
 	this->useSsl = useSsl;
 
-	tcp = tcp_listen(tcp);
+	// On success tcp_listen() frees the original pcb and returns a new listen pcb.
+	// On failure the original pcb is left intact and we must release it ourselves.
+	auto listenPcb = tcp_listen(tcp);
+	if(listenPcb == nullptr) {
+		debug_e("TcpServer::listen: tcp_listen failed");
+		freePcb();
+		return false;
+	}
+	tcp = listenPcb;
 	tcp_accept(tcp, staticAccept);
 
 	return true;
