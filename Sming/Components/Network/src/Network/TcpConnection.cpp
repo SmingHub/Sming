@@ -473,7 +473,7 @@ err_t TcpConnection::internalOnConnected(err_t err)
 
 	err_t res;
 	{
-		CallbackScope scope(*this);
+		ScopedCallbackRef scope(*this);
 		res = onConnected(err);
 	}
 	checkSelfFree();
@@ -519,7 +519,7 @@ err_t TcpConnection::internalOnReceive(pbuf* p, err_t err)
 		closeTcpConnection(tcp); // detach + tcp_close; pcb is gone after this
 		tcp = nullptr;
 		{
-			CallbackScope scope(*this);
+			ScopedCallbackRef scope(*this);
 			onError(err);
 		}
 		checkSelfFree();
@@ -550,7 +550,7 @@ err_t TcpConnection::internalOnReceive(pbuf* p, err_t err)
 			}
 
 			{
-				CallbackScope scope(*this);
+				ScopedCallbackRef scope(*this);
 				if(isConnecting && ssl->isConnected()) {
 					err = onConnected(ERR_OK);
 				} else if(len != 0) {
@@ -568,7 +568,7 @@ err_t TcpConnection::internalOnReceive(pbuf* p, err_t err)
 		}
 
 	} else {
-		CallbackScope scope(*this);
+		ScopedCallbackRef scope(*this);
 		err = onReceive(p);
 	}
 
@@ -591,7 +591,7 @@ err_t TcpConnection::internalOnSent(uint16_t len)
 	sleep = 0;
 	err_t res;
 	{
-		CallbackScope scope(*this);
+		ScopedCallbackRef scope(*this);
 		res = onSent(len);
 	}
 	checkSelfFree();
@@ -616,7 +616,7 @@ err_t TcpConnection::internalOnPoll()
 	sleep++;
 	err_t res;
 	{
-		CallbackScope scope(*this);
+		ScopedCallbackRef scope(*this);
 		res = onPoll();
 	}
 	checkSelfFree();
@@ -628,7 +628,7 @@ void TcpConnection::internalOnError(err_t err)
 {
 	tcp = nullptr; // IMPORTANT. No available connection after error!
 	{
-		CallbackScope scope(*this);
+		ScopedCallbackRef scope(*this);
 		onError(err);
 	}
 	checkSelfFree();
@@ -649,10 +649,10 @@ void TcpConnection::internalOnDnsResponse([[maybe_unused]] const char* name, LWI
 	debug_tcp_d("DNS record _not_ found: %s", name);
 #endif
 
-	// Fire user notifications under CallbackScope so a re-entry (e.g. the user
+	// Fire user notifications under ScopedCallbackRef so a re-entry (e.g. the user
 	// starting a new connection from onClosed()) does not free us mid-call.
 	{
-		CallbackScope scope(*this);
+		ScopedCallbackRef scope(*this);
 		closeTcpConnection(tcp);
 		tcp = nullptr;
 		close();

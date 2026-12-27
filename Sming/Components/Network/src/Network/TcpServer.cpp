@@ -33,14 +33,19 @@ void TcpServer::setKeepAlive(uint16_t seconds)
 
 bool TcpServer::listen(int port, bool useSsl)
 {
-	if(tcp == nullptr) {
-		auto tcpNew = tcp_new();
-		if(tcpNew == nullptr) {
-			debug_e("TcpServer::listen: out of TCP connections");
-			return false;
-		}
-		initialize(tcpNew);
+	// A second call would try to tcp_bind an already-listening pcb and then
+	// release it on failure — destroying the first (valid) listener.
+	if(tcp != nullptr) {
+		debug_e("TcpServer::listen: already listening");
+		return false;
 	}
+
+	auto tcpNew = tcp_new();
+	if(tcpNew == nullptr) {
+		debug_e("TcpServer::listen: out of TCP connections");
+		return false;
+	}
+	initialize(tcpNew);
 
 	err_t res = tcp_bind(tcp, IP_ADDR_ANY, port);
 	if(res != ERR_OK) {
@@ -167,11 +172,14 @@ void TcpServer::shutdown()
 	debug_i("Shutting down the server ...");
 
 	if(tcp) {
-		tcp_arg(tcp, nullptr);
-		tcp_accept(tcp, nullptr);
-		tcp_close(tcp);
-
+		auto p = tcp;
 		tcp = nullptr;
+		tcp_arg(p, nullptr);
+		tcp_accept(p, nullptr);
+		// tcp_close can return ERR_MEM on a loaded system; tcp_abort guarantees release.
+		if(tcp_close(p) != ERR_OK) {
+			tcp_abort(p);
+		}
 	}
 
 	if(connections.count() == 0) {

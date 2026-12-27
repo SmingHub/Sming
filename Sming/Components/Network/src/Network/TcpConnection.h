@@ -232,33 +232,43 @@ private:
 
 	void checkSelfFree()
 	{
-		if(tcp == nullptr && autoSelfDestruct && callbackDepth == 0) {
+		if(tcp == nullptr && autoSelfDestruct && callbackRefs == 0) {
 			delete this;
 		}
 	}
 
 	/**
-	 * @brief Defers self-destruction whilst an LWIP callback is being handled
+	 * @brief Defers self-destruction whilst an LWIP callback is handler is on the stack
 	 *
-	 * The handler may close the connection (e.g. `TcpClient::onSent()` with `closeAfterSent`).
-	 * The object must not be destroyed until the handler has returned, as the caller still
-	 * needs it. The caller is responsible for calling `checkSelfFree()` afterwards.
+	 * `callbackRefs` is a hand-rolled reference count: it is incremented for the duration of
+	 * each user handler so that `checkSelfFree()` only runs `delete this` once the outermost
+	 * handler has returned. It is the standalone, zero-overhead analogue of wrapping the
+	 * object in `std::shared_ptr` and having each callback hold a local `shared_ptr` for its
+	 * lifetime — we do not use `shared_ptr` here because `tcp_arg` is `void*` (shared_ptr
+	 * does not survive the trip through a C callback registration) and because the atomic
+	 * control block of `shared_ptr` is overhead we do not need in lwIP's single-threaded
+	 * cooperative scheduler.
+	 *
+	 * Every entry point that invokes a user handler must construct a `ScopedCallbackRef`
+	 * before dispatching and call `checkSelfFree()` after the scope ends, or the
+	 * deferred-destroy contract has holes. See `TcpConnection::internalOnReceive` for an
+	 * example.
 	 */
-	class CallbackScope
+	class ScopedCallbackRef
 	{
 	public:
-		explicit CallbackScope(TcpConnection& connection) : connection(connection)
+		explicit ScopedCallbackRef(TcpConnection& connection) : connection(connection)
 		{
-			++connection.callbackDepth;
+			++connection.callbackRefs;
 		}
 
-		~CallbackScope()
+		~ScopedCallbackRef()
 		{
-			--connection.callbackDepth;
+			--connection.callbackRefs;
 		}
 
-		CallbackScope(const CallbackScope&) = delete;
-		CallbackScope& operator=(const CallbackScope&) = delete;
+		ScopedCallbackRef(const ScopedCallbackRef&) = delete;
+		ScopedCallbackRef& operator=(const ScopedCallbackRef&) = delete;
 
 	private:
 		TcpConnection& connection;
@@ -270,7 +280,8 @@ protected:
 	uint16_t timeOut = USHRT_MAX; ///< By default a TCP connection does not have a time out
 	bool canSend = true;
 	bool autoSelfDestruct = true;
-	uint8_t callbackDepth = 0; ///< Non-zero whilst handling LWIP callbacks, see `CallbackScope`
+	uint8_t callbackRefs = 0; ///< Reentrancy refcount; non-zero whilst handling
+							  /// LWIP callbacks (see `ScopedCallbackRef`)
 	Ssl::Session* ssl = nullptr;
 	Ssl::Session::InitDelegate sslInit;
 	bool useSsl = false;
