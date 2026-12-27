@@ -124,12 +124,11 @@ size_t DnsServer::processQuestion(char* buffer, size_t requestLen)
 		response[4] = 0x00;
 		response[5] = 0x01;
 
-		// TTL
-		auto ttln = htonl(ttl);
-		response[6] = ttln >> 24;
-		response[7] = ttln >> 16;
-		response[8] = ttln >> 8;
-		response[9] = ttln;
+		// TTL (network byte order)
+		response[6] = ttl >> 24;
+		response[7] = ttl >> 16;
+		response[8] = ttl >> 8;
+		response[9] = ttl;
 
 		// RDATA length
 		response[10] = 0x00;
