@@ -41,12 +41,15 @@ String getDomainNameWithoutWwwPrefix(const char* buffer, size_t buflen)
 	String name;
 	name.reserve(buflen - 12);
 	while(srcpos < buflen) {
-		unsigned labelLength = buffer[srcpos++];
+		unsigned labelLength = uint8_t(buffer[srcpos++]);
 		if(srcpos + labelLength > buflen) {
 			break;
 		}
 		name.concat(&buffer[srcpos], labelLength);
 		srcpos += labelLength;
+		if(srcpos >= buflen) {
+			break;
+		}
 		if(buffer[srcpos] == 0) {
 			downcaseAndRemoveWwwPrefix(name);
 			return name;
@@ -98,6 +101,11 @@ void DnsServer::onReceive(pbuf* buf, IpAddress remoteIP, uint16_t remotePort)
 
 size_t DnsServer::processQuestion(char* buffer, size_t requestLen)
 {
+	if(requestLen < sizeof(DnsHeader)) {
+		debug_w("DNS ignoring, request too short");
+		return 0;
+	}
+
 	auto& dnsHeader = *reinterpret_cast<DnsHeader*>(buffer);
 	if(dnsHeader.QR != DNS_QR_QUERY) {
 		debug_d("DNS ignoring, not QUERY");
@@ -146,5 +154,8 @@ size_t DnsServer::processQuestion(char* buffer, size_t requestLen)
 	dnsHeader.QR = DNS_QR_RESPONSE;
 	dnsHeader.RCode = char(errorReplyCode);
 	dnsHeader.QDCount = 0;
+	dnsHeader.ANCount = 0;
+	dnsHeader.NSCount = 0;
+	dnsHeader.ARCount = 0;
 	return sizeof(DnsHeader);
 }
