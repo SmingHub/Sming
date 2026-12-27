@@ -76,6 +76,23 @@ public:
 
 			otherServer.stop();
 		}
+
+		TEST_CASE("Oversized and unsupported queries are rejected")
+		{
+			uint8_t buffer[MAX_DNS_PACKET_LENGTH + 16];
+			memcpy(buffer, dnsQueryA, sizeof(dnsQueryA));
+			REQUIRE_EQ(server.processQuestion(reinterpret_cast<char*>(buffer), MAX_DNS_PACKET_LENGTH + 1), 0U);
+
+			memcpy(buffer, dnsQueryA, sizeof(dnsQueryA));
+			buffer[25] = 0x00;
+			buffer[26] = 0x1c; // AAAA
+			REQUIRE_EQ(server.processQuestion(reinterpret_cast<char*>(buffer), sizeof(dnsQueryA)), 12U);
+
+			memcpy(buffer, dnsQueryA, sizeof(dnsQueryA));
+			buffer[27] = 0x00;
+			buffer[28] = 0x02; // CH
+			REQUIRE_EQ(server.processQuestion(reinterpret_cast<char*>(buffer), sizeof(dnsQueryA)), 12U);
+		}
 	}
 
 	void checkTtl(TestDnsServer& server, uint32_t expectedTtl)
