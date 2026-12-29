@@ -41,6 +41,7 @@
 	XX_NET(Http)                                                                                                       \
 	XX_NET(Url)                                                                                                        \
 	XX_NET(DnsServer)                                                                                                  \
+	XX_NET(FtpServer)                                                                                                  \
 	XX(ArduinoJson5)                                                                                                   \
 	XX(ArduinoJson6)                                                                                                   \
 	XX(Storage)                                                                                                        \

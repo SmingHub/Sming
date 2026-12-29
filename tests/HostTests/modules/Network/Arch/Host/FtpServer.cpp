@@ -40,10 +40,14 @@ public:
 		REQUIRE(fileSetContent(writableFile, F("writable")) > 0);
 		{
 			// Large enough that the transfer is still running when the control connection closes
+			// Patterned content, so lost or repeated data is detected
 			String block;
-			block.pad(1024, 'x');
+			block.setLength(1024);
 			auto file = fileOpen(bigFile, File::CreateNewAlways | File::WriteOnly);
 			for(unsigned i = 0; i < bigFileSize / 1024; ++i) {
+				for(unsigned j = 0; j < block.length(); ++j) {
+					block[j] = 'A' + (i + j % 23) % 26;
+				}
 				REQUIRE_EQ(fileWrite(file, block.c_str(), block.length()), int(block.length()));
 			}
 			fileClose(file);
@@ -55,8 +59,7 @@ public:
 
 		dataServer = new TcpServer([this](TcpClient&, char* data, int size) -> bool {
 			if(steps[stepIndex].command.startsWith("RETR")) {
-				retrieved += size;
-				return true;
+				return retrieved.concat(data, size);
 			}
 			return listing.concat(data, size);
 		});
@@ -76,6 +79,8 @@ public:
 			{String(F("DELE ")) + readOnlyFile + "\r\nNOOP\r\n", {F("550 ReadOnly"), F("200 OK")}},
 			{port, {F("200 OK")}},
 			{F("LIST\r\n"), {F("150 Connecting"), F("226 Transfer Complete.")}},
+			// Larger than the send buffer, must arrive complete
+			{String(F("RETR ")) + bigFile + "\r\n", {F("150 Connecting"), F("226 Transfer Complete.")}, false, true},
 			// Data connections may only go back to the client, to a non-privileged port
 			{portCommand(otherIp, dataPort), {F("504 Address not permitted")}},
 			{portCommand(ip, 21), {F("504 Address not permitted")}},
@@ -85,6 +90,10 @@ public:
 			// Only one transfer at a time
 			{F("NLST\r\nNLST\r\n"),
 			 {F("150 Connecting"), F("425 Data connection already open"), F("226 Transfer Complete.")}},
+			// Nothing is listening on the data port, so no transfer may be reported
+			{portCommand(ip, dataPort - 1), {F("200 OK")}},
+			{F("LIST\r\n"), {F("150 Connecting"), F("425 Unable to open data connection")}},
+			{port, {F("200 OK")}},
 			// Refused upload must not truncate the file
 			{String(F("RETR ")) + bigFile + "\r\nSTOR " + bigFile + "\r\n",
 			 {F("150 Connecting"), F("425 Data connection already open"), F("226 Transfer Complete.")}},
@@ -147,8 +156,13 @@ public:
 		}
 		REQUIRE_EQ(lines.size(), expectedLines);
 
+		if(step.checkDownload) {
+			REQUIRE_EQ(retrieved.length(), bigFileSize);
+			REQUIRE(retrieved == fileGetContent(bigFile));
+		}
+
 		if(step.closeControl) {
-			Serial << _F("Retrieved ") << retrieved << endl;
+			Serial << _F("Retrieved ") << retrieved.length() << endl;
 			REQUIRE_EQ(ftp->getConnections().count(), 0U);
 			REQUIRE_EQ(fileGetContent(bigFile).length(), bigFileSize);
 		}
@@ -215,6 +229,7 @@ private:
 		String command;
 		std::vector<String> replies;
 		bool closeControl{false};
+		bool checkDownload{false};
 	};
 
 	FtpServer* ftp{nullptr};
@@ -228,7 +243,7 @@ private:
 	String replies;
 	std::vector<String> lines;
 	String listing;
-	size_t retrieved{0};
+	String retrieved;
 	Timer timer;
 };
 

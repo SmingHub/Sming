@@ -32,8 +32,21 @@ public:
 			return;
 		}
 		char buf[1024];
-		int len = fileRead(file, buf, sizeof(buf));
-		write(buf, len, TCP_WRITE_FLAG_COPY);
+		size_t size = std::min(sizeof(buf), size_t(getAvailableWriteSize()));
+		if(size == 0) {
+			return;
+		}
+		int len = fileRead(file, buf, size);
+		if(len < 0) {
+			response(451, F("File read error"));
+			close();
+			return;
+		}
+		int written = write(buf, len, TCP_WRITE_FLAG_COPY);
+		if(written < len) {
+			// Send the rest next time
+			fileSeek(file, std::max(written, 0) - len, SeekOrigin::Current);
+		}
 		if(fileIsEOF(file)) {
 			completed = true;
 			finishTransfer();

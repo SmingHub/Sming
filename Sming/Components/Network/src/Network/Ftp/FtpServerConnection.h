@@ -43,6 +43,7 @@ public:
 	static constexpr size_t MAX_FTP_CMD{255};
 
 	FtpServerConnection(CustomFtpServer& parentServer, tcp_pcb* clientTcp);
+	~FtpServerConnection();
 
 	err_t onReceive(pbuf* buf) override;
 	err_t onSent(uint16_t len) override;
@@ -64,6 +65,7 @@ protected:
 	virtual void onCommand(String cmd, String data);
 
 	void cmdPort(const String& data);
+	bool checkDataConnectionFree();
 	void setDataConnection(FtpDataStream* connection);
 	String resolvePath(const char* name);
 	bool checkFileAccess(const char* filename, IFS::OpenFlags flags);
