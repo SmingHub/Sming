@@ -13,7 +13,7 @@ jobs:
     name: Check spelling
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@v7.0.1
       with:
         submodules: false
         persist-credentials: false
@@ -23,7 +23,7 @@ jobs:
          echo "[codespell]" > .codespellrc
          echo "skip = $(tr "\n" , < Tools/spelling/skip.txt)" >> .codespellrc
     - name: Run codespell
-      uses: codespell-project/actions-codespell@master
+      uses: codespell-project/actions-codespell@v2.4.3
       with:
         skip: "" # Use resource script entry
         ignore_words_file: "Tools/spelling/ignore.txt"

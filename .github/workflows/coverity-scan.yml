@@ -25,7 +25,7 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
       with:
         persist-credentials: false
     - name: Check if we are allowed to scan
@@ -73,7 +73,7 @@ jobs:
 
     - name: Archive scan log
       if: env.CHECK_SCA == 1
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v4.6.2
       with:
         name: coverity-scan-report
         path: Sming/cov-int/scm_log.txt
