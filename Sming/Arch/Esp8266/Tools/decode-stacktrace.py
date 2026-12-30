@@ -80,12 +80,15 @@ def getElfSha256(filepath):
         return None
 
 def loadElfSymbols(elfPath, nmTool):
-    if not nmTool or not shutil.which(nmTool):
+    nmPath = shutil.which(nmTool) if nmTool else None
+    if not nmPath:
         return []
     symbols = []
     print(f"Loading symbols from ELF using {nmTool}...", file=sys.stderr)
     try:
-        result = subprocess.run([nmTool, '-S', '-n', elfPath],
+        # nmPath is resolved from a fixed tool name via shutil.which and elfPath
+        # is a developer-supplied build artifact; no shell is involved.
+        result = subprocess.run([nmPath, '-S', '-n', elfPath],  # nosec B603
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, check=False)
         for line in result.stdout.splitlines():
@@ -146,7 +149,7 @@ def findSymbol(address, symbols):
         return None
     best = None
     for symbol in symbols:
-        symAddr, symName = symbol[:2]
+        symAddr = symbol[0]
         if symAddr > address:
             break
         best = symbol

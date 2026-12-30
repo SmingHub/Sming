@@ -79,15 +79,18 @@ def loadElfSymbols(elfPath, nmTool):
     Load symbols using nm tool on the ELF file.
     Output format of 'nm -n': <address> <type> <name>
     """
-    if not nmTool or not shutil.which(nmTool):
+    nmPath = shutil.which(nmTool) if nmTool else None
+    if not nmPath:
         return []
 
     symbols = []
     print(f"Loading symbols from ELF using {nmTool}...", file=sys.stderr)
-    cmd = [nmTool, '-n', elfPath]
+    # nmPath is resolved from a fixed tool name via shutil.which and elfPath
+    # is a developer-supplied build artifact; no shell is involved.
+    cmd = [nmPath, '-n', elfPath]
     try:
         # Run nm (capture_output requires python 3.7+)
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)  # nosec B603
         if result.returncode != 0:
              print(f"Warning: nm returned {result.returncode}", file=sys.stderr)
              return []
