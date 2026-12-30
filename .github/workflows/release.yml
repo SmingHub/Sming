@@ -8,11 +8,18 @@ on:
 
 # TODO: check if the tag is pointing to the tip of the master branch
 
+permissions:
+  contents: read
+  # The approval step opens an issue and closes it once answered
+  issues: write
+
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
     - uses: trstringer/manual-approval@v1
       if: github.ref_type == 'tag'
       with:

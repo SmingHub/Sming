@@ -8,6 +8,11 @@ on:
   pull_request:
     branches: [ develop ]
 
+permissions:
+  contents: read
+  # The build deletes the previous compiler cache on the default branch
+  actions: write
+
 jobs:
   build:
     strategy:
@@ -41,6 +46,8 @@ jobs:
 
     - name: Checkout code
       uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Setup python
       uses: actions/setup-python@v7

@@ -12,6 +12,9 @@ on:
   schedule: 
     - cron:  '30 1 1 * *'
 
+permissions:
+  contents: read
+
 jobs:
   scan:
 #    concurrency: 
@@ -23,6 +26,8 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@v7
+      with:
+        persist-credentials: false
     - name: Check if we are allowed to scan
       env:
         BRANCH: ${{github.ref_name}}
