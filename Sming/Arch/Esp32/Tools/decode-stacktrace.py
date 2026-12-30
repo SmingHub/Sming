@@ -12,6 +12,7 @@
 import sys
 import os
 import re
+import argparse
 import subprocess
 import hashlib
 import shutil
@@ -762,11 +763,19 @@ def printLegend(stream=sys.stderr):
     print(f"  {Colors.CYAN}0x50xxxxxx{Colors.RESET} - External SPI RAM      {Colors.RED}Canary{Colors.RESET}    - Stack Poison/Canary", file=stream)
 
 def main():
-    if len(sys.argv) < 2:
-        print(f"Usage: \n\t{sys.argv[0]} <file.elf> [<error-stack.log>]")
-        sys.exit(1)
+    parser = argparse.ArgumentParser(
+        description='Decode an ESP32 crash dump. If no crash dump file is given, reads from stdin.')
+    parser.add_argument('--elf', metavar='FILE',
+                        help='ELF file for symbol resolution (defaults to $TARGET_OUT_0 from the build environment)')
+    parser.add_argument('crashdump', nargs='?', metavar='crashdump.log',
+                        help='Crash dump file to decode (defaults to stdin)')
+    args = parser.parse_args()
 
-    elfFile = sys.argv[1]
+    elfFile = args.elf or os.environ.get('TARGET_OUT_0')
+    if not elfFile:
+        parser.error('No ELF file given: use --elf or set TARGET_OUT_0 in the build environment')
+    if not os.path.isfile(elfFile):
+        parser.error(f"ELF file not found: {elfFile}")
 
     # Architecture guard
     arch = os.environ.get('SMING_ARCH', '')
@@ -815,9 +824,9 @@ def main():
     interactive = False
     usePager = False
 
-    if len(sys.argv) > 2:
+    if args.crashdump:
         try:
-            inputStream = open(sys.argv[2], 'r')
+            inputStream = open(args.crashdump, 'r')
         except Exception as e:
             print(f"Error opening log file: {e}")
             sys.exit(1)
