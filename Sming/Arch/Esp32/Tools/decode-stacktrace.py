@@ -12,6 +12,7 @@
 import sys
 import os
 import re
+import argparse
 import subprocess
 import hashlib
 import shutil
@@ -78,15 +79,18 @@ def loadElfSymbols(elfPath, nmTool):
     Load symbols using nm tool on the ELF file.
     Output format of 'nm -n': <address> <type> <name>
     """
-    if not nmTool or not shutil.which(nmTool):
+    nmPath = shutil.which(nmTool) if nmTool else None
+    if not nmPath:
         return []
 
     symbols = []
     print(f"Loading symbols from ELF using {nmTool}...", file=sys.stderr)
-    cmd = [nmTool, '-n', elfPath]
+    # nmPath is resolved from a fixed tool name via shutil.which and elfPath
+    # is a developer-supplied build artifact; no shell is involved.
+    cmd = [nmPath, '-n', elfPath]
     try:
         # Run nm (capture_output requires python 3.7+)
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)  # nosec B603
         if result.returncode != 0:
              print(f"Warning: nm returned {result.returncode}", file=sys.stderr)
              return []
@@ -140,6 +144,18 @@ def loadMapSymbols(elfPath):
     except Exception as e:
         print(f"Warning: Failed to parse map file: {e}", file=sys.stderr)
         return []
+
+def mergeSymbolTables(elfSymbols, mapSymbols):
+    """Supplement ELF symbols with map-only addresses, preferring ELF names."""
+    merged = list(elfSymbols)
+    elfAddresses = {address for address, _ in elfSymbols}
+    for address, name in mapSymbols:
+        if address not in elfAddresses:
+            merged.append((address, name))
+            elfAddresses.add(address)
+    merged.sort(key=lambda symbol: symbol[0])
+    print(f"Merged map symbols: {len(mapSymbols)} map entries, {len(merged)} symbols total.", file=sys.stderr)
+    return merged
 
 def findSymbol(address, symbols):
     """Find the closest preceding symbol for a given address."""
@@ -255,7 +271,7 @@ class CrashDecoder:
                         # Clean up discriminator info (noisy)
                         loc = re.sub(r'\s*\(discriminator \d+\)', '', loc)
 
-                        if func != "??" and loc != "??:0":
+                        if func != "??" and not loc.startswith("??:"):
                             if func in seenFuncs:
                                 continue # Skip recursive/inlined frames of same function
 
@@ -411,7 +427,7 @@ class CrashDecoder:
                 if 0x40000000 <= val < 0x50000000:
                     res = self.resolveCode(addrStr)
                     # Fallback
-                    if not res or "??:0" in res:
+                    if not res or "??:" in res:
                         sym = findSymbol(val, self.mapSymbols)
                         if sym:
                              res = sym
@@ -433,7 +449,7 @@ class CrashDecoder:
                 # Colorize the address
                 addrColored = f"{getAddrColor(val)}{addrStr}{Colors.RESET}"
 
-                if res and res != "?? at ??:0":
+                if res and "??:" not in res:
                      # Highlight file:line in magenta if present
                      if " at " in res:
                          res = res.replace(" at ", f" at {Colors.MAGENTA}").replace(" | ", f"{Colors.RESET} | ") + Colors.RESET
@@ -514,7 +530,7 @@ class CrashDecoder:
             # Code (0x4...)
             if 0x40000000 <= val < 0x50000000:
                 res = self.resolveCode(addrStr)
-                if res and "??:0" not in res:
+                if res and "??:" not in res:
                     # Colorize Source Location
                     resDisplay = res.replace(" at ", f" at {Colors.MAGENTA}") + Colors.RESET
                     # frameFuncs.append(f"{addrColored} {resDisplay}")
@@ -589,7 +605,7 @@ class CrashDecoder:
 
             if 0x40000000 <= pcVal < 0x50000000:
                 res = self.resolveCode(addrStr)
-                if not res or "??:0" in res:
+                if not res or "??:" in res:
                     if sym := findSymbol(pcVal, self.mapSymbols):
                         res = sym
 
@@ -750,11 +766,19 @@ def printLegend(stream=sys.stderr):
     print(f"  {Colors.CYAN}0x50xxxxxx{Colors.RESET} - External SPI RAM      {Colors.RED}Canary{Colors.RESET}    - Stack Poison/Canary", file=stream)
 
 def main():
-    if len(sys.argv) < 2:
-        print(f"Usage: \n\t{sys.argv[0]} <file.elf> [<error-stack.log>]")
-        sys.exit(1)
+    parser = argparse.ArgumentParser(
+        description='Decode an ESP32 crash dump. If no crash dump file is given, reads from stdin.')
+    parser.add_argument('--elf', metavar='FILE',
+                        help='ELF file for symbol resolution (defaults to $TARGET_OUT_0 from the build environment)')
+    parser.add_argument('crashdump', nargs='?', metavar='crashdump.log',
+                        help='Crash dump file to decode (defaults to stdin)')
+    args = parser.parse_args()
 
-    elfFile = sys.argv[1]
+    elfFile = args.elf or os.environ.get('TARGET_OUT_0')
+    if not elfFile:
+        parser.error('No ELF file given: use --elf or set TARGET_OUT_0 in the build environment')
+    if not os.path.isfile(elfFile):
+        parser.error(f"ELF file not found: {elfFile}")
 
     # Architecture guard
     arch = os.environ.get('SMING_ARCH', '')
@@ -788,10 +812,10 @@ def main():
     if localHash:
         print(f"Local ELF SHA256: {localHash[:16]}...", file=sys.stderr)
 
-    # Load symbols: Prefer ELF (nm), fallback to Map
-    symbols = loadElfSymbols(elfFile, nmToolName)
-    if not symbols:
-         symbols = loadMapSymbols(elfFile)
+    # Merge map-only symbols while keeping ELF names authoritative at shared addresses.
+    elfSymbols = loadElfSymbols(elfFile, nmToolName)
+    mapSymbols = loadMapSymbols(elfFile)
+    symbols = mergeSymbolTables(elfSymbols, mapSymbols)
 
     # Helper: Find objdump tool
     objdumpToolName = toolName.replace("addr2line", "objdump")
@@ -803,9 +827,9 @@ def main():
     interactive = False
     usePager = False
 
-    if len(sys.argv) > 2:
+    if args.crashdump:
         try:
-            inputStream = open(sys.argv[2], 'r')
+            inputStream = open(args.crashdump, 'r')
         except Exception as e:
             print(f"Error opening log file: {e}")
             sys.exit(1)
