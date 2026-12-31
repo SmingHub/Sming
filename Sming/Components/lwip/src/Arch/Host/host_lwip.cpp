@@ -28,7 +28,7 @@ host_lwip_init_callback_t init_callback;
 
 // Service stack more frequently when busy to ensure decent throughput
 constexpr unsigned activeInterval{2};
-constexpr unsigned inactiveInterval{100};
+constexpr unsigned inactiveInterval{5};
 
 } // namespace
 

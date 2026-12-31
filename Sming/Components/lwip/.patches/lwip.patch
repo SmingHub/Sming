@@ -169,3 +169,24 @@ index 6bf58f02..063a41b9 100644
    SYS_ARCH_PROTECT(lev);
    local_index = ethernetif_index++;
    SYS_ARCH_UNPROTECT(lev);
+diff --git a/contrib/ports/unix/port/netif/tapif.c b/contrib/ports/unix/port/netif/tapif.c
+--- a/contrib/ports/unix/port/netif/tapif.c
++++ b/contrib/ports/unix/port/netif/tapif.c
+@@ -381,14 +381,10 @@ tapif_select(struct netif *netif)
+ {
+   fd_set fdset;
+   int ret;
+-  struct timeval tv;
++  struct timeval tv = { 0, 0 };
+   struct tapif *tapif;
+-  u32_t msecs = sys_timeouts_sleeptime();
+-
++
+   tapif = (struct tapif *)netif->state;
+-
++
+-  tv.tv_sec = msecs / 1000;
+-  tv.tv_usec = (msecs % 1000) * 1000;
+-
+   FD_ZERO(&fdset);
+   FD_SET(tapif->fd, &fdset);

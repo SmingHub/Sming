@@ -23,6 +23,7 @@
 #include <csignal>
 #include <sys/time.h>
 #include <cerrno>
+#include <climits>
 
 unsigned CThread::interrupt_mask;
 
@@ -146,7 +147,7 @@ void CMutex::unlock()
 bool CSemaphore::timedwait(unsigned us)
 {
 #ifdef __APPLE__
-	dispatch_time_t time = dispatch_time(DISPATCH_TIME_NOW, us * 1000);
+	dispatch_time_t time = dispatch_time(DISPATCH_TIME_NOW, uint64_t(us) * 1000);
 	if(dispatch_semaphore_wait(m_sem, time) == 0) {
 		return true;
 	}
@@ -260,21 +261,29 @@ void CThread::interrupt_end()
 	interrupt->unlock();
 }
 
-void host_thread_wait(int ms)
+void host_thread_wait_us(int64_t us)
 {
-	constexpr int SCHED_WAIT{2};
-	if(ms >= 0 && ms <= SCHED_WAIT) {
+	if(us == 0) {
 		return;
 	}
 #ifdef __WIN32
-	WaitForSingleObject(host_thread_semaphore, (ms < 0) ? INFINITE : ms - SCHED_WAIT);
+	if(us > 0 && us < 1000) {
+		return;
+	}
+	WaitForSingleObject(host_thread_semaphore, (us < 0) ? INFINITE : DWORD(us / 1000));
 #else
-	if(ms < 0) {
+	if(us < 0) {
 		host_thread_semaphore.wait();
-	} else if(ms > SCHED_WAIT) {
-		host_thread_semaphore.timedwait((ms - SCHED_WAIT) * 1000);
+	} else {
+		auto waitUs = (us > UINT_MAX) ? UINT_MAX : unsigned(us);
+		host_thread_semaphore.timedwait(waitUs);
 	}
 #endif
+}
+
+void host_thread_wait(int ms)
+{
+	host_thread_wait_us(int64_t(ms) * 1000);
 }
 
 void host_thread_kick()
