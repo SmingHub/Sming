@@ -55,6 +55,7 @@ public:
 		if(newImage) {
 			if(!frameTimer.expired()) {
 				debug_d("Defer read to maintain fps");
+				onFrameDeferred(frameTimer.remainingTime());
 				return 0;
 			}
 			newImage = false;
@@ -62,6 +63,12 @@ public:
 		}
 
 		return MultipartStream::readMemoryBlock(data, bufSize);
+	}
+
+protected:
+	/** @brief Called when a frame is deferred, with the remaining delay in milliseconds. */
+	virtual void onFrameDeferred(uint32_t)
+	{
 	}
 
 private:
