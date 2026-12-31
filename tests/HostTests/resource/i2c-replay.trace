@@ -1,0 +1,6 @@
+# Direction, address, stop, requested byte count, result, data
+W 0x69 0 1 0 0x0e
+R 0x69 1 1 0 0x90
+R 0x68 0 3 0 0 0xab 255
+W 0x69 1 0 2
+R 0x69 1 1 2

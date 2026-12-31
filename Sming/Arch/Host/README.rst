@@ -150,6 +150,48 @@ To run the application, do this::
 
    make run
 
+I2C transaction replay
+~~~~~~~~~~~~~~~~~~~~~~
+
+Host applications using the standard ``TwoWire`` implementation can replay I2C
+transactions from a text file. This requires no changes to the application::
+
+   make run SMING_ARCH=Host I2C_TRACE=/path/to/transactions.trace 
+
+Without this environment variable the existing Host I2C behavior is unchanged.
+The file is opened on the first I2C transaction or bus status query. An unreadable or malformed file,
+an unexpected transaction, or the end of the file is reported to the Host console.
+Replay then fails subsequent transactions with ``I2C_ERR_LINE_BUSY``; reads return
+zero bytes. The trace is not repeated automatically.
+``Wire.status()`` reports an available bus while replay is active and a held-low
+bus after a replay error; it does not consume a trace line.
+
+Each non-empty line describes one transaction. Whitespace separates fields;
+``#`` starts a comment. Numbers are decimal or prefixed with ``0x`` for hexadecimal::
+
+   # direction  7-bit address  stop  length  result  [data bytes]
+   W            0x69           0     1       0       0x0e
+   R            0x69           1     1       0       0x90
+
+``W`` describes a completed ``endTransmission()`` and contains all transmitted
+bytes, including when a device error is recorded. ``R`` describes a
+``requestFrom()`` and provides exactly ``length`` response bytes on success;
+failed reads have no data bytes. ``stop`` is 0 for a repeated start and 1 for a
+stop. ``result`` uses the ``TwoWire::Error`` values: 0 success, 2 address NACK,
+3 data NACK, or 4 line busy. The maximum length is 32 bytes, the ``TwoWire``
+buffer size. Empty writes use length 0. A zero-length ``requestFrom()`` does not
+perform a transaction and therefore consumes no trace line.
+
+Transactions from all ``TwoWire`` instances share one ordered trace. The replay
+checks the direction, address, stop flag, length, and write bytes. An example
+is provided in ``Sming/Libraries/AMG8833/samples/TemperatureMatrix/host-i2c.trace``.
+
+This replays a fixed sequence rather than modeling device state or timing.
+GPIO interrupts are not simulated. The Hosted component's optional remote Wire
+implementation replaces the standard Host ``TwoWire`` implementation and does
+not use this replay facility. Direct platform-specific I2C APIs are also outside
+its scope.
+
 
 Networking
 ~~~~~~~~~~
