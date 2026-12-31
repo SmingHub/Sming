@@ -40,34 +40,66 @@
 class FtpDataStream : public TcpConnection
 {
 public:
-	explicit FtpDataStream(FtpServerConnection& control) : TcpConnection(true), control(control)
+	explicit FtpDataStream(FtpServerConnection& control) : TcpConnection(true), control(&control)
 	{
+		// Limit the wait for the connection to be established (in poll intervals of 2 seconds)
+		setTimeOut(10);
 	}
 
 	~FtpDataStream()
 	{
-		control.dataStreamDestroyed(this);
+		if(control == nullptr) {
+			return;
+		}
+		control->dataStreamDestroyed(this);
+		if(!connected) {
+			control->response(425, F("Unable to open data connection"));
+		}
+	}
+
+	/**
+	 * @brief Called when the control connection is going away
+	 *
+	 * The transfer is aborted and this object must not access the control connection again.
+	 */
+	void detachControl()
+	{
+		control = nullptr;
+		completed = true;
+		close();
 	}
 
 	err_t onConnected(err_t err) override
 	{
+		connected = (err == ERR_OK);
 		setTimeOut(300);
 		return TcpConnection::onConnected(err);
 	}
 
 	void finishTransfer()
 	{
+		// close() may destroy this object, so don't access any members afterwards
+		auto ctrl = control;
 		close();
-		control.dataTransferFinished(this);
+		if(ctrl != nullptr) {
+			ctrl->dataTransferFinished(this);
+		}
 	}
 
 	void response(int code, String text = nullptr)
 	{
-		control.response(code, text);
+		if(control != nullptr) {
+			control->response(code, text);
+		}
 	}
 
 	void onReadyToSendData(TcpConnectionEvent sourceEvent) override
 	{
+		// Also called when the control connection gets an ACK, possibly before we're connected
+		if(!connected) {
+			return;
+		}
+
 		if(completed) {
 			finishTransfer();
 		} else {
@@ -80,6 +112,9 @@ public:
 	}
 
 protected:
-	FtpServerConnection& control;
+	FtpServerConnection* control; ///< nullptr once the control connection has gone
 	bool completed{false};
+
+private:
+	bool connected{false};
 };

@@ -11,7 +11,10 @@
 #define ARCH_TEST_MAP(XX)                                                                                              \
 	XX_NET(Hosted)                                                                                                     \
 	XX_NET(HttpRequest)                                                                                                \
-	XX_NET(TcpClient)
+	XX_NET(NetworkLeakFree)                                                                                            \
+	XX_NET(TcpClient)                                                                                                  \
+	XX_NET(TcpServer)                                                                                                  \
+	XX_NET(FtpServer)
 #else
 #define ARCH_TEST_MAP(XX)
 #endif

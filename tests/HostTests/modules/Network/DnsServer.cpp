@@ -1,6 +1,7 @@
 #include <HostTests.h>
 
 #include <Network/DnsServer.h>
+#include <memory>
 
 namespace
 {
@@ -42,7 +43,56 @@ public:
 			checkTtl(server, 0x12345678);
 		}
 
+		TEST_CASE("Short request is ignored")
+		{
+			for(size_t len = 0; len < 12; ++len) {
+				std::unique_ptr<char[]> buffer(new char[len + 1]);
+				memcpy(buffer.get(), dnsQueryA, len);
+				REQUIRE_EQ(server.processQuestion(buffer.get(), len), 0U);
+			}
+		}
+
 		server.stop();
+
+		TEST_CASE("Error replies have no records")
+		{
+			TestDnsServer otherServer;
+			otherServer.start(5353, "sming.local", IpAddress(192, 168, 4, 1));
+
+			uint8_t buffer[sizeof(dnsQueryA) + 16];
+			memcpy(buffer, dnsQueryA, sizeof(dnsQueryA));
+			buffer[11] = 1; // ARCount = 1 (e.g. EDNS)
+			auto responseLength = otherServer.processQuestion(reinterpret_cast<char*>(buffer), sizeof(dnsQueryA));
+			REQUIRE_EQ(responseLength, 12U);
+			for(unsigned i = 4; i < 12; ++i) {
+				REQUIRE_EQ(buffer[i], 0);
+			}
+
+			// Label length beyond end of request
+			memcpy(buffer, dnsQueryA, sizeof(dnsQueryA));
+			buffer[12] = 0xff;
+			responseLength = otherServer.processQuestion(reinterpret_cast<char*>(buffer), sizeof(dnsQueryA));
+			REQUIRE_EQ(responseLength, 12U);
+
+			otherServer.stop();
+		}
+
+		TEST_CASE("Oversized and unsupported queries are rejected")
+		{
+			uint8_t buffer[MAX_DNS_PACKET_LENGTH + 16];
+			memcpy(buffer, dnsQueryA, sizeof(dnsQueryA));
+			REQUIRE_EQ(server.processQuestion(reinterpret_cast<char*>(buffer), MAX_DNS_PACKET_LENGTH + 1), 0U);
+
+			memcpy(buffer, dnsQueryA, sizeof(dnsQueryA));
+			buffer[25] = 0x00;
+			buffer[26] = 0x1c; // AAAA
+			REQUIRE_EQ(server.processQuestion(reinterpret_cast<char*>(buffer), sizeof(dnsQueryA)), 12U);
+
+			memcpy(buffer, dnsQueryA, sizeof(dnsQueryA));
+			buffer[27] = 0x00;
+			buffer[28] = 0x02; // CH
+			REQUIRE_EQ(server.processQuestion(reinterpret_cast<char*>(buffer), sizeof(dnsQueryA)), 12U);
+		}
 	}
 
 	void checkTtl(TestDnsServer& server, uint32_t expectedTtl)

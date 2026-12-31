@@ -71,8 +71,8 @@ public:
 	void getStatLine(const FileStat& stat, String& line)
 	{
 		line.setLength(0);
-		if(!namesOnly) {
-			auto& user = control.getUser();
+		if(!namesOnly && control != nullptr) {
+			auto& user = control->getUser();
 			DateTime dt{stat.mtime};
 			String timestr = dt.format((dt.Year == year) ? _F("%b %e %H:%M") : _F("%b %e  %Y"));
 			char buf[128];
@@ -80,7 +80,7 @@ public:
 			m_snprintf(buf, sizeof(buf), fmt, stat.size, timestr.c_str());
 			buf[0] = stat.isDir() ? 'd' : '-';
 			buf[1] = (user.role >= stat.acl.readAccess) ? 'r' : '-';
-			buf[2] = stat.attr[FileAttribute::ReadOnly] && (user.role >= stat.acl.writeAccess) ? 'w' : '-';
+			buf[2] = !stat.attr[FileAttribute::ReadOnly] && (user.role >= stat.acl.writeAccess) ? 'w' : '-';
 			line = buf;
 		}
 		line.concat(stat.name, stat.name.length);

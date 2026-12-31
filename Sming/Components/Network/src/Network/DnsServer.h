@@ -25,10 +25,13 @@
 #include "UdpConnection.h"
 #include <WString.h>
 #include <IpAddress.h>
+#include <Clock.h>
 
 #define DNS_QR_QUERY 0
 #define DNS_QR_RESPONSE 1
 #define DNS_OPCODE_QUERY 0
+
+#define MAX_DNS_PACKET_LENGTH 512
 
 enum class DnsReplyCode {
 	NoError = 0,
@@ -44,14 +47,7 @@ enum class DnsReplyCode {
 
 struct DnsHeader {
 	uint16_t ID;	  // identification number
-	char RD : 1;	  // recursion desired
-	char TC : 1;	  // truncated message
-	char AA : 1;	  // authoritative answer
-	char OPCode : 4;  // message_type
-	char QR : 1;	  // query/response flag
-	char RCode : 4;   // response code
-	char Z : 3;		  // its z! reserved
-	char RA : 1;	  // recursion available
+	uint16_t Flags;   // QR, opcode, and response flags
 	uint16_t QDCount; // number of question entries
 	uint16_t ANCount; // number of answer entries
 	uint16_t NSCount; // number of authority entries
@@ -81,6 +77,19 @@ public:
 	}
 
 	/**
+	 * @brief Limit UDP queries processed per second
+	 * @param requestsPerSecond 0 disables limiting
+	 *
+	 * @note This is a global limit for the server instance.
+	 */
+	void setMaxRequestsPerSecond(uint16_t requestsPerSecond)
+	{
+		maxRequestsPerSecond = requestsPerSecond;
+		requestCount = 0;
+		requestWindowStart = millis();
+	}
+
+	/**
 	 * @brief Start the DNS server
 	 * @param port
 	 * @param domainName
@@ -107,6 +116,9 @@ private:
 	IpAddress resolvedIP;
 	uint32_t ttl = 60;
 	DnsReplyCode errorReplyCode = DnsReplyCode::NonExistentDomain;
+	uint32_t requestWindowStart = 0;
+	uint16_t requestCount = 0;
+	uint16_t maxRequestsPerSecond = 0;
 };
 
 /** @} */

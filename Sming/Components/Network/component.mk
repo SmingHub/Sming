@@ -12,7 +12,9 @@ COMPONENT_DOXYGEN_INPUT := \
 	Arch/Esp32/include
 
 COMPONENT_DOCFILES := \
-	docs/http/*
+	docs/http/* \
+	docs/lwip-raw-api.rst \
+	docs/leak-free-tcp-examples.rst
 
 COMPONENT_DEPENDS := \
 	ssl \
