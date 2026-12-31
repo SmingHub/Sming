@@ -261,9 +261,12 @@ private:
 
 /*
  * Called from main loop
- * @param ms Time in milliseconds until next schedule timer event,
+ * @param us Time in microseconds until next scheduled timer event,
  * negative if no timers have been scheduled.
  */
+void host_thread_wait_us(int64_t us);
+
+/** @brief Wait for the specified number of milliseconds, or indefinitely if negative. */
 void host_thread_wait(int ms);
 
 /*

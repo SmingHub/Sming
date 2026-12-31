@@ -119,11 +119,17 @@ static void pause(int secs)
  * Tasks and timers can be set from an interrupt (i.e. hardware thread),
  * so they can kick a semaphore to wake us up.
  */
-int host_main_loop()
+static int64_t host_main_loop_us()
 {
 	system_soft_wdt_feed();
 	host_service_tasks();
-	return host_service_timers();
+	return host_service_timers_us();
+}
+
+int host_main_loop()
+{
+	auto us = host_main_loop_us();
+	return (us < 0) ? -1 : us / 1000;
 }
 
 int main(int argc, char* argv[])
@@ -294,7 +300,7 @@ int main(int argc, char* argv[])
 		init();
 
 		while(!done) {
-			int due = host_main_loop();
+			auto due = host_main_loop_us();
 			if(config.loopcount != 0) {
 				--config.loopcount;
 				if(config.loopcount == 0) {
@@ -303,7 +309,7 @@ int main(int argc, char* argv[])
 				}
 			}
 
-			host_thread_wait(due);
+			host_thread_wait_us(due);
 		}
 
 		host_debug_i(">> Normal Exit <<\n");

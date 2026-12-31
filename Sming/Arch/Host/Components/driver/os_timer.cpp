@@ -106,7 +106,7 @@ void os_timer_done(struct os_timer_t* ptimer)
 	os_timer_disarm(ptimer);
 }
 
-int host_service_timers()
+int64_t host_service_timers_us()
 {
 	if(timer_list == nullptr) {
 		return -1;
@@ -116,9 +116,8 @@ int host_service_timers()
 	auto t = timer_list;
 	int ticks = t->timer_expire - ticks_now;
 	if(ticks > 0) {
-		// Return milliseconds until timer due
-		using R = std::ratio<1000, HW_TIMER2_CLK>;
-		return muldiv<R::num, R::den>(unsigned(ticks));
+		// Round up so the event loop can sleep until the timer is due.
+		return (uint64_t(ticks) * 1000000 + HW_TIMER2_CLK - 1) / HW_TIMER2_CLK;
 	}
 
 	mutex.lock();
@@ -137,4 +136,10 @@ int host_service_timers()
 
 	// Call again soon as poss.
 	return 0;
+}
+
+int host_service_timers()
+{
+	auto us = host_service_timers_us();
+	return (us < 0) ? -1 : us / 1000;
 }

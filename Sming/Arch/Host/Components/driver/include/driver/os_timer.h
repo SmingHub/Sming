@@ -66,6 +66,9 @@ void os_timer_done(os_timer_t* ptimer);
  */
 int host_service_timers();
 
+/** @brief Service timers and return microseconds until the next is due, or -1 if none. */
+int64_t host_service_timers_us();
+
 #ifdef __cplusplus
 }
 #endif

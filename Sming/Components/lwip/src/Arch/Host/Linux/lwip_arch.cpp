@@ -184,7 +184,7 @@ struct netif* lwip_arch_init(struct lwip_net_config& netcfg)
 
 bool lwip_arch_service()
 {
-	/* poll netif, pass packet to lwIP */
+	/* Poll without blocking the shared event loop. */
 	int res = tapif_select(&net_if);
 	netif_poll(&net_if);
 	sys_check_timeouts();
