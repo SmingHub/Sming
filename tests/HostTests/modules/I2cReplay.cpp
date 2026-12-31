@@ -6,8 +6,8 @@
 
 namespace
 {
-constexpr const char* tracePath = SMING_HOME "/../tests/HostTests/resource/i2c-replay.trace";
-constexpr const char* malformedPath = SMING_HOME "/../tests/HostTests/resource/i2c-replay-invalid.trace";
+constexpr const char* tracePath = PROJECT_DIR "/resource/i2c-replay.trace";
+constexpr const char* malformedPath = PROJECT_DIR "/resource/i2c-replay-invalid.trace";
 } // namespace
 
 class I2cReplayTest : public TestGroup
@@ -82,7 +82,7 @@ public:
 			Wire.beginTransmission(0x69);
 			Wire.write(uint8_t(0x0e));
 			REQUIRE(Wire.endTransmission(false) == TwoWire::I2C_ERR_LINE_BUSY);
-			REQUIRE(!HostI2cReplay::load(SMING_HOME "/../tests/HostTests/resource/no-such-i2c-trace"));
+			REQUIRE(!HostI2cReplay::load(PROJECT_DIR "/resource/no-such-i2c-trace"));
 			Wire.beginTransmission(0x69);
 			REQUIRE(Wire.endTransmission() == TwoWire::I2C_ERR_LINE_BUSY);
 		}
