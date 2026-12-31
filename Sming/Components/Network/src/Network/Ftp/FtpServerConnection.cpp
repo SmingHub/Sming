@@ -61,22 +61,6 @@ Command parseCommand(const String& data)
 	return Command(i + 1);
 }
 
-int getSplitterPos(const String& data, char splitter, uint8_t number)
-{
-	uint8_t k = 0;
-
-	for(unsigned i = 0; i < data.length(); i++) {
-		if(data[i] == splitter) {
-			if(k == number) {
-				return i;
-			}
-			k++;
-		}
-	}
-
-	return -1;
-}
-
 String dirname(const char* path)
 {
 	if(path == nullptr) {
@@ -95,6 +79,16 @@ FtpServerConnection::FtpServerConnection(CustomFtpServer& parentServer, tcp_pcb*
 	: TcpConnection(clientTcp, true), server(parentServer)
 {
 	writeString(_F("220 Welcome to Sming FTP\r\n"));
+}
+
+FtpServerConnection::~FtpServerConnection()
+{
+	// The data connection refers to this object, so it must not outlive it
+	if(dataConnection != nullptr) {
+		auto connection = dataConnection;
+		dataConnection = nullptr;
+		connection->detachControl();
+	}
 }
 
 err_t FtpServerConnection::onReceive(pbuf* buf)
@@ -121,7 +115,11 @@ err_t FtpServerConnection::onReceive(pbuf* buf)
 		}
 		debug_d("%s: '%s'", cmd.c_str(), data.c_str());
 		onCommand(cmd, data);
-		prev = p + 1;
+		if(tcp == nullptr) {
+			// Connection closed (e.g. QUIT), ignore any further commands
+			break;
+		}
+		prev = p + 2; // Skip "\r\n"
 	}
 
 	return ERR_OK;
@@ -129,20 +127,40 @@ err_t FtpServerConnection::onReceive(pbuf* buf)
 
 void FtpServerConnection::cmdPort(const String& data)
 {
-	int last = getSplitterPos(data, ',', 4);
-	if(last < 0) {
-		response(550); // Invalid arguments
-					   //return;
+	// h1,h2,h3,h4,p1,p2
+	uint8_t values[6];
+	const char* s = data.c_str();
+	for(unsigned i = 0; i < ARRAY_SIZE(values); ++i) {
+		if(!isdigit(uint8_t(*s))) {
+			response(501, F("Invalid arguments"));
+			return;
+		}
+		char* end;
+		auto value = strtoul(s, &end, 10);
+		char sep = (i + 1 < ARRAY_SIZE(values)) ? ',' : '\0';
+		if(value > 255 || *end != sep) {
+			response(501, F("Invalid arguments"));
+			return;
+		}
+		values[i] = value;
+		s = end + 1;
 	}
-	int ipEnd = getSplitterPos(data, ',', 3);
-	String sip = data.substring(0, ipEnd);
-	sip.replace(',', '.');
-	ip = sip;
-	String ps1 = data.substring(ipEnd + 1, last);
-	String ps2 = data.substring(last + 1);
-	int p1 = ps1.toInt();
-	int p2 = ps2.toInt();
-	port = (p1 << 8) | p2;
+
+	IpAddress addr(values[0], values[1], values[2], values[3]);
+	uint16_t dataPort = (values[4] << 8) | values[5];
+
+	/*
+	 * Only allow data connections back to the client, to a non-privileged port.
+	 * Anything else would let clients use this server to connect to other hosts (FTP bounce).
+	 */
+	auto remoteIp = getRemoteIp();
+	if(remoteIp == INADDR_NONE || addr != remoteIp || dataPort < 1024) {
+		response(504, F("Address not permitted"));
+		return;
+	}
+
+	ip = addr;
+	port = dataPort;
 	debug_d("connection to: %s, %d", ip.toString().c_str(), port);
 	response(200);
 }
@@ -199,6 +217,7 @@ bool FtpServerConnection::checkFileAccess(const char* filename, IFS::OpenFlags f
 	if(flags[IFS::OpenFlag::Write]) {
 		if(stat.attr[FileAttribute::ReadOnly]) {
 			response(550, fileGetErrorString(IFS::Error::ReadOnly));
+			return false;
 		}
 		if(user.role < stat.acl.writeAccess) {
 			response(550, _F("Write access denied")); // Not found / no access
@@ -288,7 +307,7 @@ void FtpServerConnection::onCommand(String cmd, String data)
 
 	case Command::SIZE: {
 		auto path = resolvePath(data.c_str());
-		if(!checkFileAccess(cwd.c_str(), IFS::OpenFlag::Read)) {
+		if(!checkFileAccess(path.c_str(), IFS::OpenFlag::Read)) {
 			break;
 		}
 		auto fs = getFileSystem();
@@ -304,7 +323,7 @@ void FtpServerConnection::onCommand(String cmd, String data)
 
 	case Command::DELE: {
 		String path = resolvePath(data.c_str());
-		if(!checkFileAccess(cwd.c_str(), IFS::OpenFlag::Write | IFS::OpenFlag::Truncate)) {
+		if(!checkFileAccess(path.c_str(), IFS::OpenFlag::Write | IFS::OpenFlag::Truncate)) {
 			break;
 		}
 		auto fs = getFileSystem();
@@ -348,7 +367,7 @@ void FtpServerConnection::onCommand(String cmd, String data)
 
 	case Command::RETR: {
 		String path = resolvePath(data.c_str());
-		if(checkFileAccess(path.c_str(), IFS::OpenFlag::Read)) {
+		if(checkDataConnectionFree() && checkFileAccess(path.c_str(), IFS::OpenFlag::Read)) {
 			setDataConnection(new FtpDataRetrieve(*this, path));
 		}
 		break;
@@ -356,7 +375,7 @@ void FtpServerConnection::onCommand(String cmd, String data)
 
 	case Command::STOR: {
 		String path = resolvePath(data.c_str());
-		if(checkFileAccess(path.c_str(), IFS::OpenFlag::Write)) {
+		if(checkDataConnectionFree() && checkFileAccess(path.c_str(), IFS::OpenFlag::Write)) {
 			setDataConnection(new FtpDataStore(*this, path));
 		}
 		break;
@@ -365,7 +384,7 @@ void FtpServerConnection::onCommand(String cmd, String data)
 	case Command::LIST:
 	case Command::NLST: {
 		String path = resolvePath(data.c_str());
-		if(checkFileAccess(path.c_str(), IFS::OpenFlag::Read)) {
+		if(checkDataConnectionFree() && checkFileAccess(path.c_str(), IFS::OpenFlag::Read)) {
 			setDataConnection(new FtpDataFileList(*this, path, command == Command::NLST));
 		}
 		break;
@@ -410,18 +429,41 @@ err_t FtpServerConnection::onSent(uint16_t)
 	return ERR_OK;
 }
 
+bool FtpServerConnection::checkDataConnectionFree()
+{
+	if(dataConnection == nullptr) {
+		return true;
+	}
+
+	// Only one transfer at a time
+	response(425, F("Data connection already open"));
+	return false;
+}
+
 void FtpServerConnection::setDataConnection(FtpDataStream* connection)
 {
 	if(dataConnection != nullptr) {
-		SYSTEM_ERROR("[FTP] Data connection already exists!");
+		// Callers must use checkDataConnectionFree() first
+		connection->detachControl();
+		delete connection;
+		response(425, F("Data connection already open"));
+		return;
 	}
 	dataConnection = connection;
-	dataConnection->connect(ip, port);
+	if(!dataConnection->connect(ip, port)) {
+		// Destroys the stream, which sends the error reply
+		dataConnection->close();
+		return;
+	}
 	response(150, F("Connecting"));
 }
 
 void FtpServerConnection::dataStreamDestroyed(TcpConnection* connection)
 {
+	if(dataConnection == nullptr) {
+		// Already released by dataTransferFinished()
+		return;
+	}
 	if(connection != dataConnection) {
 		SYSTEM_ERROR("FTP Wrong state: connection != dataConnection");
 	}

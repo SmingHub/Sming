@@ -10,6 +10,7 @@
 namespace
 {
 HttpClient httpClient;
+SimpleTimer requestTimer;
 
 int onDownload(HttpConnection& connection, bool success)
 {
@@ -66,13 +67,13 @@ void sslRequestInit(Ssl::Session& session, HttpRequest& request)
 
 	// These are the fingerprints for httpbin.org
 	static const Ssl::Fingerprint::Cert::Sha1 sha1Fingerprint PROGMEM{
-		0xBF, 0x5C, 0x1E, 0x24, 0xA1, 0xB7, 0x73, 0xCF, 0xE6, 0xBF,
-		0xBC, 0xF5, 0x8A, 0x58, 0xF3, 0xC2, 0xE4, 0xB6, 0x98, 0xE1,
+		0x39, 0x77, 0xD2, 0xA0, 0xDE, 0x28, 0xC7, 0xDD, 0xC9, 0x0A,
+		0x3E, 0xDB, 0xD2, 0x35, 0x66, 0xCF, 0x0A, 0x1F, 0x18, 0x14,
 	};
 
 	static const Ssl::Fingerprint::Pki::Sha256 publicKeyFingerprint PROGMEM{
-		0xE4, 0x15, 0x98, 0x36, 0xD3, 0xF1, 0xBE, 0x3B, 0x25, 0xFA, 0xA8, 0x50, 0x2F, 0x1A, 0x37, 0x8F,
-		0x3D, 0xD9, 0x68, 0xAE, 0xF8, 0xC7, 0x21, 0xD3, 0xFD, 0x07, 0x4E, 0x84, 0x10, 0x74, 0xEE, 0x2D,
+		0x16, 0x04, 0xD0, 0x29, 0x67, 0x6E, 0x27, 0x39, 0xBE, 0x11, 0x4F, 0x43, 0x5C, 0x8E, 0x0D, 0x0F,
+		0x44, 0x80, 0x7C, 0x06, 0x57, 0xF8, 0x16, 0x42, 0xB2, 0xAA, 0x83, 0x37, 0xE0, 0xDA, 0xB3, 0xC0,
 	};
 
 	// Trust only a certificate in which the public key matches the SHA256 fingerprint...
@@ -80,11 +81,13 @@ void sslRequestInit(Ssl::Session& session, HttpRequest& request)
 
 	// ... or a certificate that matches the SHA1 fingerprint.
 	session.validators.pin(sha1Fingerprint);
+
+	session.cipherSuites = &Ssl::CipherSuites::full;
 }
 
-void connectOk(IpAddress ip, IpAddress mask, IpAddress gateway)
+void postMessage()
 {
-	Serial << _F("Connected. Got IP: ") << ip << endl;
+	Serial << endl << endl << _F("Posting message...") << endl;
 
 	// [ GET request: The example below shows how to make HTTP requests ]
 
@@ -150,6 +153,23 @@ void connectOk(IpAddress ip, IpAddress mask, IpAddress gateway)
 	// see the implementation of `bool HttpClient::downloadFile(const String& url, const String& saveFileName, ...` for details.
 
 	httpClient.send(putRequest);
+}
+
+void connectOk(IpAddress ip, IpAddress mask, IpAddress gateway)
+{
+	Serial << _F("Connected. Got IP: ") << ip << endl;
+
+	requestTimer.initializeMs<1000>([](void*) {
+		static unsigned count;
+		Serial << system_get_time() << _F(" alive ") << count << _F("... free heap ") << system_get_free_heap_size()
+			   << endl;
+		if(count++ == 30) {
+			count = 0;
+			postMessage();
+		}
+	});
+	requestTimer.start();
+	postMessage();
 }
 
 } // namespace

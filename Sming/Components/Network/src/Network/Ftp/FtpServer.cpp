@@ -32,6 +32,10 @@ IFS::UserRole FtpServer::validateUser(const char* login, const char* pass)
 bool FtpServer::onCommand(String cmd, [[maybe_unused]] String data, FtpServerConnection& connection)
 {
 	if(cmd == _F("FSFORMAT")) {
+		if(connection.getUser().role < IFS::UserRole::Admin) {
+			connection.response(530, "Access denied");
+			return true;
+		}
 		auto fs = connection.getFileSystem();
 		if(fs != nullptr) {
 			int err = fs->format();

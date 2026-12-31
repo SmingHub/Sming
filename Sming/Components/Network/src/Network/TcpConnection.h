@@ -165,6 +165,15 @@ protected:
 	void initialize(tcp_pcb* pcb);
 	bool internalConnect(IpAddress addr, uint16_t port);
 
+	/**
+	 * @brief Release the owned `tcp_pcb` immediately
+	 *
+	 * Detaches all LWIP callbacks and calls `tcp_close()` (falling back to `tcp_abort()`
+	 * on error). Used by synchronous error paths in `connect()`/`listen()` where the
+	 * connection never became usable and no `onClosed()` notification should be fired.
+	 */
+	void freePcb();
+
 	bool sslCreateSession();
 
 	/**
@@ -215,15 +224,55 @@ protected:
 	void internalOnDnsResponse(const char* name, LWIP_IP_ADDR_T* ipaddr, int port);
 
 private:
+	struct DnsLookup;
+
 	static err_t staticOnPoll(void* arg, tcp_pcb* tcp);
 	static void closeTcpConnection(tcp_pcb* tpcb);
+	static void staticDnsResponse(const char* name, LWIP_IP_ADDR_T* ipaddr, void* arg);
 
 	void checkSelfFree()
 	{
-		if(tcp == nullptr && autoSelfDestruct) {
+		if(tcp == nullptr && autoSelfDestruct && callbackRefs == 0) {
 			delete this;
 		}
 	}
+
+	/**
+	 * @brief Defers self-destruction whilst an LWIP callback is handler is on the stack
+	 *
+	 * `callbackRefs` is a hand-rolled reference count: it is incremented for the duration of
+	 * each user handler so that `checkSelfFree()` only runs `delete this` once the outermost
+	 * handler has returned. It is the standalone, zero-overhead analogue of wrapping the
+	 * object in `std::shared_ptr` and having each callback hold a local `shared_ptr` for its
+	 * lifetime — we do not use `shared_ptr` here because `tcp_arg` is `void*` (shared_ptr
+	 * does not survive the trip through a C callback registration) and because the atomic
+	 * control block of `shared_ptr` is overhead we do not need in lwIP's single-threaded
+	 * cooperative scheduler.
+	 *
+	 * Every entry point that invokes a user handler must construct a `ScopedCallbackRef`
+	 * before dispatching and call `checkSelfFree()` after the scope ends, or the
+	 * deferred-destroy contract has holes. See `TcpConnection::internalOnReceive` for an
+	 * example.
+	 */
+	class ScopedCallbackRef
+	{
+	public:
+		explicit ScopedCallbackRef(TcpConnection& connection) : connection(connection)
+		{
+			++connection.callbackRefs;
+		}
+
+		~ScopedCallbackRef()
+		{
+			--connection.callbackRefs;
+		}
+
+		ScopedCallbackRef(const ScopedCallbackRef&) = delete;
+		ScopedCallbackRef& operator=(const ScopedCallbackRef&) = delete;
+
+	private:
+		TcpConnection& connection;
+	};
 
 protected:
 	tcp_pcb* tcp = nullptr;
@@ -231,12 +280,15 @@ protected:
 	uint16_t timeOut = USHRT_MAX; ///< By default a TCP connection does not have a time out
 	bool canSend = true;
 	bool autoSelfDestruct = true;
+	uint8_t callbackRefs = 0; ///< Reentrancy refcount; non-zero whilst handling
+							  /// LWIP callbacks (see `ScopedCallbackRef`)
 	Ssl::Session* ssl = nullptr;
 	Ssl::Session::InitDelegate sslInit;
 	bool useSsl = false;
 
 private:
 	TcpConnectionDestroyedDelegate destroyedDelegate = nullptr;
+	DnsLookup* dnsLookup = nullptr; ///< In-flight hostname resolution (nullptr if none)
 };
 
 /** @} */

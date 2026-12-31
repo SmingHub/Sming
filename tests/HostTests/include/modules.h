@@ -11,7 +11,10 @@
 #define ARCH_TEST_MAP(XX)                                                                                              \
 	XX_NET(Hosted)                                                                                                     \
 	XX_NET(HttpRequest)                                                                                                \
-	XX_NET(TcpClient)
+	XX_NET(NetworkLeakFree)                                                                                            \
+	XX_NET(TcpClient)                                                                                                  \
+	XX_NET(TcpServer)                                                                                                  \
+	XX_NET(FtpServer)
 #else
 #define ARCH_TEST_MAP(XX)
 #endif
@@ -38,6 +41,7 @@
 	XX(Uuid)                                                                                                           \
 	XX_NET(Http)                                                                                                       \
 	XX_NET(Url)                                                                                                        \
+	XX_NET(DnsServer)                                                                                                  \
 	XX(ArduinoJson5)                                                                                                   \
 	XX(ArduinoJson6)                                                                                                   \
 	XX(Storage)                                                                                                        \

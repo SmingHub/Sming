@@ -12,6 +12,7 @@
 import sys
 import os
 import re
+import argparse
 import subprocess
 import hashlib
 import shutil
@@ -31,10 +32,12 @@ class Colors:
     GRAY = "\033[90m"
     LIGHT_BLUE = "\033[94m" # Labels
 
+CANARY_VALUES = {0xDEADBEEF, 0xA5A5A5A5, 0xFEFEFEFE, 0xABABABAB, 0x55AA55AA, 0xAA55AA55}
+
 def getAddrColor(val):
     """Return ANSI color code based on memory region."""
     # Stack Canary / Poison values
-    if val in [0xDEADBEEF, 0xA5A5A5A5, 0xFEFEFEFE, 0xABABABAB]:
+    if val in CANARY_VALUES:
         return Colors.RED
 
     # Based on typical ESP32 memory map
@@ -49,6 +52,16 @@ def getAddrColor(val):
         return Colors.CYAN
     else:
         return Colors.RESET
+
+def colorizeHex(line):
+    """Colorize 0x-prefixed hex values in a line using getAddrColor."""
+    def replacer(m):
+        s = m.group(0)
+        try:
+            return f"{getAddrColor(int(s, 16))}{s}{Colors.RESET}"
+        except Exception:
+            return s
+    return re.sub(r'0x[0-9a-fA-F]+', replacer, line)
 
 def getElfSha256(filepath):
     """Calculate SHA256 of the ELF file to match against dump info."""
@@ -66,15 +79,18 @@ def loadElfSymbols(elfPath, nmTool):
     Load symbols using nm tool on the ELF file.
     Output format of 'nm -n': <address> <type> <name>
     """
-    if not nmTool or not shutil.which(nmTool):
+    nmPath = shutil.which(nmTool) if nmTool else None
+    if not nmPath:
         return []
 
     symbols = []
     print(f"Loading symbols from ELF using {nmTool}...", file=sys.stderr)
-    cmd = [nmTool, '-n', elfPath]
+    # nmPath is resolved from a fixed tool name via shutil.which and elfPath
+    # is a developer-supplied build artifact; no shell is involved.
+    cmd = [nmPath, '-n', elfPath]
     try:
         # Run nm (capture_output requires python 3.7+)
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)  # nosec B603
         if result.returncode != 0:
              print(f"Warning: nm returned {result.returncode}", file=sys.stderr)
              return []
@@ -129,6 +145,18 @@ def loadMapSymbols(elfPath):
         print(f"Warning: Failed to parse map file: {e}", file=sys.stderr)
         return []
 
+def mergeSymbolTables(elfSymbols, mapSymbols):
+    """Supplement ELF symbols with map-only addresses, preferring ELF names."""
+    merged = list(elfSymbols)
+    elfAddresses = {address for address, _ in elfSymbols}
+    for address, name in mapSymbols:
+        if address not in elfAddresses:
+            merged.append((address, name))
+            elfAddresses.add(address)
+    merged.sort(key=lambda symbol: symbol[0])
+    print(f"Merged map symbols: {len(mapSymbols)} map entries, {len(merged)} symbols total.", file=sys.stderr)
+    return merged
+
 def findSymbol(address, symbols):
     """Find the closest preceding symbol for a given address."""
     if not symbols: return None
@@ -152,6 +180,7 @@ class DecoderState(Enum):
     IDLE = auto()
     IN_REGISTERS = auto()
     IN_STACK = auto()
+    IN_BACKTRACE = auto()
 
 class CrashDecoder:
     def __init__(self, elfFile, toolPath, mapSymbols, socName='esp32', objdumpTool=None, interactive=False):
@@ -166,6 +195,8 @@ class CrashDecoder:
         self.registerBuffer = [] # format: (Name, AddrStr)
         self.stackBuffer = [] # format: int_value
         self.stackLines = [] # Raw text lines for reprint
+        self.backtraceBuffer = [] # format: (pc_int, sp_int_or_none)
+        self.backtraceLines = [] # Raw text lines for reprint
 
         # Start addr2line process
         # -a: input address, -i: unwind inlines, -f: functions, -C: demangle
@@ -240,7 +271,7 @@ class CrashDecoder:
                         # Clean up discriminator info (noisy)
                         loc = re.sub(r'\s*\(discriminator \d+\)', '', loc)
 
-                        if func != "??" and loc != "??:0":
+                        if func != "??" and not loc.startswith("??:"):
                             if func in seenFuncs:
                                 continue # Skip recursive/inlined frames of same function
 
@@ -273,7 +304,7 @@ class CrashDecoder:
         try:
              res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
              if res.returncode == 0:
-                  print(f"\n  {Colors.BOLD}Disassembly around {Colors.GREEN}0x{start:x}{Colors.RESET}:")
+                  print(f"\n  {Colors.BOLD}Disassembly around {getAddrColor(start)}0x{start:x}{Colors.RESET}:")
                   lines = res.stdout.splitlines()
                   for line in lines:
                       # Typical objdump line: "400d3f28:	00413603          	l32u	a2,4(sp)"
@@ -396,7 +427,7 @@ class CrashDecoder:
                 if 0x40000000 <= val < 0x50000000:
                     res = self.resolveCode(addrStr)
                     # Fallback
-                    if not res or "??:0" in res:
+                    if not res or "??:" in res:
                         sym = findSymbol(val, self.mapSymbols)
                         if sym:
                              res = sym
@@ -405,7 +436,7 @@ class CrashDecoder:
                     if name in ["MEPC", "PC", "EPC"] and res and " at " in res:
                         # Extract File:Line
                         # Format: func at file:line
-                        m = re.search(r' at (.*):(\d+)', res)
+                        m = re.search(r' at (.*?):(\d+)', res)
                         if m:
                             sourceContextCandidate = (m.group(1), int(m.group(2)))
 
@@ -418,7 +449,7 @@ class CrashDecoder:
                 # Colorize the address
                 addrColored = f"{getAddrColor(val)}{addrStr}{Colors.RESET}"
 
-                if res and res != "?? at ??:0":
+                if res and "??:" not in res:
                      # Highlight file:line in magenta if present
                      if " at " in res:
                          res = res.replace(" at ", f" at {Colors.MAGENTA}").replace(" | ", f"{Colors.RESET} | ") + Colors.RESET
@@ -437,7 +468,17 @@ class CrashDecoder:
              self.displaySourceContext(sourceContextCandidate[0], sourceContextCandidate[1])
 
         if targetDisasmAddr:
-            self.disassemble(targetDisasmAddr)
+            if 0x40000000 <= targetDisasmAddr < 0x50000000:
+                self.disassemble(targetDisasmAddr)
+            else:
+                if 0x30000000 <= targetDisasmAddr < 0x40000000:
+                    region = "Data (DRAM/DROM)"
+                elif 0x50000000 <= targetDisasmAddr < 0x60000000:
+                    region = "External SPI RAM"
+                else:
+                    region = "unknown region"
+                print(f"\n  {Colors.RED}PC/EPC (0x{targetDisasmAddr:08x}) is in {region} — execution jumped to non-code memory.{Colors.RESET}")
+                print(f"  {Colors.RED}No code can be disassembled here. Likely a wild pointer or stack corruption.{Colors.RESET}")
 
         print("") # clean separation
         self.registerBuffer = []
@@ -474,7 +515,7 @@ class CrashDecoder:
             addrColored = f"{getAddrColor(val)}{addrStr}{Colors.RESET}"
 
             # Check for canary/poison
-            if val in [0xDEADBEEF, 0xA5A5A5A5, 0xFEFEFEFE, 0xABABABAB]:
+            if val in CANARY_VALUES:
                 # Commit current frame
                 if frameFuncs:
                     funcsFound.append((currentFrame, frameFuncs))
@@ -489,7 +530,7 @@ class CrashDecoder:
             # Code (0x4...)
             if 0x40000000 <= val < 0x50000000:
                 res = self.resolveCode(addrStr)
-                if res and "??:0" not in res:
+                if res and "??:" not in res:
                     # Colorize Source Location
                     resDisplay = res.replace(" at ", f" at {Colors.MAGENTA}") + Colors.RESET
                     # frameFuncs.append(f"{addrColored} {resDisplay}")
@@ -544,6 +585,69 @@ class CrashDecoder:
 
         self.stackBuffer = []
         self.stackLines = []
+
+    def flushBacktrace(self):
+        if not self.backtraceBuffer and not self.backtraceLines:
+            return
+
+        print(f"\n{Colors.BOLD}Backtrace Decode{Colors.RESET}")
+
+        seen = set()
+        frameIndex = 0
+        for pcVal, spVal in self.backtraceBuffer:
+            if pcVal in seen:
+                continue
+            seen.add(pcVal)
+
+            addrStr = f"0x{pcVal:08x}"
+            addrColored = f"{getAddrColor(pcVal)}{addrStr}{Colors.RESET}"
+            res = None
+
+            if 0x40000000 <= pcVal < 0x50000000:
+                res = self.resolveCode(addrStr)
+                if not res or "??:" in res:
+                    if sym := findSymbol(pcVal, self.mapSymbols):
+                        res = sym
+
+            if not res and ((0x30000000 <= pcVal < 0x40000000) or (0x50000000 <= pcVal < 0x60000000)):
+                if sym := findSymbol(pcVal, self.mapSymbols):
+                     res = sym
+
+            if not res:
+                resDisplay = "unresolved"
+            elif " at " in res:
+                resDisplay=res.replace(" at ", f" at {Colors.MAGENTA}") + Colors.RESET
+            else:
+                resDisplay = f"{Colors.LIGHT_BLUE}{res}{Colors.RESET}"
+
+            if spVal is not None:
+                spColored = f"{getAddrColor(spVal)}0x{spVal:08x}{Colors.RESET}"
+                print(f"  #{frameIndex:02d} PC={addrColored} SP={spColored}  ({resDisplay})")
+            else:
+                print(f"  #{frameIndex:02d} PC={addrColored}  ({resDisplay})")
+            frameIndex += 1
+
+        print("")
+        self.backtraceBuffer = []
+        self.backtraceLines = []
+
+    def addBacktraceLine(self, rawLine, line):
+        self.backtraceLines.append(rawLine)
+
+        # Parse formats like:
+        # Backtrace: 0x4037588e:0x3fcb4e90 0x4037d66d:0x3fcb4eb0 ...
+        # and continuation lines containing additional pairs.
+        content = line
+        if "Backtrace:" in content:
+            content = content.split("Backtrace:", 1)[1].strip()
+
+        for m in re.finditer(r"(0x[0-9a-fA-F]{8})(?::(0x[0-9a-fA-F]{8}))?", content):
+            try:
+                pcVal = int(m.group(1), 16)
+                spVal = int(m.group(2), 16) if m.group(2) else None
+                self.backtraceBuffer.append((pcVal, spVal))
+            except ValueError: # Ignore malformed entries
+                pass
 
     def processLine(self, line):
         rawLine = line
@@ -600,21 +704,35 @@ class CrashDecoder:
                      # If empty line caused end, we consumed it.
                      return
 
+        if self.state == DecoderState.IN_BACKTRACE:
+            # End backtrace block on blank line or start of another known block.
+            if not line or isRegStart or isStackStart:
+                self.flushBacktrace()
+                self.state = DecoderState.IDLE
+                if isRegStart:
+                    self.state = DecoderState.IN_REGISTERS
+                elif isStackStart:
+                    self.state = DecoderState.IN_STACK
+                return
+
         # State Handling
         if self.state == DecoderState.IDLE:
-            if not self.interactive:
+            if not self.interactive and not isBacktrace:
                 print(rawLine, end='')
 
             if isRegStart:
                 self.state = DecoderState.IN_REGISTERS
             elif isStackStart:
                 self.state = DecoderState.IN_STACK
+            elif isBacktrace:
+                self.state = DecoderState.IN_BACKTRACE
+                self.addBacktraceLine(rawLine, line)
 
         elif self.state == DecoderState.IN_REGISTERS:
             # If we just entered IN_REGISTERS from IDLE above, we already printed the header.
             # But if we are continuing:
             if not isRegStart and not self.interactive: # Don't reprint header if we handled it in IDLE
-                 print(rawLine, end='')
+                 print(colorizeHex(rawLine), end='')
 
             # Parse registers: "Name : 0xVal"
             # PC      : 0x400d1f28  PS      : 0x00060830
@@ -638,6 +756,9 @@ class CrashDecoder:
                         self.stackBuffer.append(int(h, 16))
                     except: pass
 
+        elif self.state == DecoderState.IN_BACKTRACE:
+            self.addBacktraceLine(rawLine, line)
+
 def printLegend(stream=sys.stderr):
     print(f"{Colors.BOLD}Color Legend:{Colors.RESET}", file=stream)
     print(f"  {Colors.GREEN}0x40xxxxxx{Colors.RESET} - Code (IRAM/IROM)      {Colors.MAGENTA}File:Line{Colors.RESET} - Source Location", file=stream)
@@ -645,11 +766,26 @@ def printLegend(stream=sys.stderr):
     print(f"  {Colors.CYAN}0x50xxxxxx{Colors.RESET} - External SPI RAM      {Colors.RED}Canary{Colors.RESET}    - Stack Poison/Canary", file=stream)
 
 def main():
-    if len(sys.argv) < 2:
-        print(f"Usage: \n\t{sys.argv[0]} <file.elf> [<error-stack.log>]")
-        sys.exit(1)
+    parser = argparse.ArgumentParser(
+        description='Decode an ESP32 crash dump. If no crash dump file is given, reads from stdin.')
+    parser.add_argument('--elf', metavar='FILE',
+                        help='ELF file for symbol resolution (defaults to $TARGET_OUT_0 from the build environment)')
+    parser.add_argument('crashdump', nargs='?', metavar='crashdump.log',
+                        help='Crash dump file to decode (defaults to stdin)')
+    args = parser.parse_args()
 
-    elfFile = sys.argv[1]
+    elfFile = args.elf or os.environ.get('TARGET_OUT_0')
+    if not elfFile:
+        parser.error('No ELF file given: use --elf or set TARGET_OUT_0 in the build environment')
+    if not os.path.isfile(elfFile):
+        parser.error(f"ELF file not found: {elfFile}")
+
+    # Architecture guard
+    arch = os.environ.get('SMING_ARCH', '')
+    if arch and arch.lower() != 'esp32':
+        print(f"Error: SMING_ARCH='{arch}' but this is the ESP32 decoder.", file=sys.stderr)
+        print(f"Use the {arch} decoder instead (Sming/Arch/{arch}/Tools/decode-stacktrace.py).", file=sys.stderr)
+        sys.exit(1)
 
     # Tool Selection
     soc = os.environ.get('SMING_SOC', 'esp32').lower()
@@ -676,10 +812,10 @@ def main():
     if localHash:
         print(f"Local ELF SHA256: {localHash[:16]}...", file=sys.stderr)
 
-    # Load symbols: Prefer ELF (nm), fallback to Map
-    symbols = loadElfSymbols(elfFile, nmToolName)
-    if not symbols:
-         symbols = loadMapSymbols(elfFile)
+    # Merge map-only symbols while keeping ELF names authoritative at shared addresses.
+    elfSymbols = loadElfSymbols(elfFile, nmToolName)
+    mapSymbols = loadMapSymbols(elfFile)
+    symbols = mergeSymbolTables(elfSymbols, mapSymbols)
 
     # Helper: Find objdump tool
     objdumpToolName = toolName.replace("addr2line", "objdump")
@@ -691,9 +827,9 @@ def main():
     interactive = False
     usePager = False
 
-    if len(sys.argv) > 2:
+    if args.crashdump:
         try:
-            inputStream = open(sys.argv[2], 'r')
+            inputStream = open(args.crashdump, 'r')
         except Exception as e:
             print(f"Error opening log file: {e}")
             sys.exit(1)
@@ -739,6 +875,8 @@ def main():
             decoder.flushRegisters()
         elif decoder.state == DecoderState.IN_STACK:
             decoder.flushStack()
+        elif decoder.state == DecoderState.IN_BACKTRACE:
+            decoder.flushBacktrace()
 
     except KeyboardInterrupt:
         pass

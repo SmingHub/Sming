@@ -18,6 +18,7 @@ fi
 sudo ip tuntap add dev tap0 mode tap user $(whoami)
 sudo ip a a dev tap0 192.168.13.1/24
 sudo ip link set tap0 up
+sudo iptables -I INPUT -i tap0 -j ACCEPT
 
 # The following lines are needed if you plan to access Internet
 sudo sysctl net.ipv4.ip_forward=1

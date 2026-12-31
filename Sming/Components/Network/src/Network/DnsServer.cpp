@@ -31,35 +31,55 @@ void downcaseAndRemoveWwwPrefix(String& domainName)
 	}
 }
 
-String getDomainNameWithoutWwwPrefix(const char* buffer, size_t buflen)
+bool getDomainNameWithoutWwwPrefix(const char* buffer, size_t buflen, String& domainName, size_t& questionEnd)
 {
-	unsigned srcpos = 12;
+	size_t srcpos = 12;
 	if(buflen < 13 || buffer[srcpos] == 0) {
-		return nullptr;
+		return false;
 	}
 
 	String name;
 	name.reserve(buflen - 12);
 	while(srcpos < buflen) {
-		unsigned labelLength = buffer[srcpos++];
-		if(srcpos + labelLength > buflen) {
-			break;
+		uint8_t labelLength = uint8_t(buffer[srcpos++]);
+		if(labelLength == 0) {
+			downcaseAndRemoveWwwPrefix(name);
+			domainName = name;
+			questionEnd = srcpos;
+			return true;
+		}
+		if((labelLength & 0xc0) != 0 || labelLength > 63 || srcpos > buflen || labelLength > buflen - srcpos) {
+			return false;
 		}
 		name.concat(&buffer[srcpos], labelLength);
 		srcpos += labelLength;
-		if(buffer[srcpos] == 0) {
-			downcaseAndRemoveWwwPrefix(name);
-			return name;
+		if(srcpos >= buflen) {
+			return false;
 		}
 		name += '.';
 	}
 
-	return nullptr;
+	return false;
 }
 
 bool requestIncludesOnlyOneQuestion(const DnsHeader& dnsHeader)
 {
-	return ntohs(dnsHeader.QDCount) == 1 && dnsHeader.ANCount == 0 && dnsHeader.NSCount == 0 && dnsHeader.ARCount == 0;
+	return ntohs(dnsHeader.QDCount) == 1 && ntohs(dnsHeader.ANCount) == 0 && ntohs(dnsHeader.NSCount) == 0 &&
+		   ntohs(dnsHeader.ARCount) == 0;
+}
+
+uint16_t getDnsFlags(const DnsHeader& dnsHeader)
+{
+	return ntohs(dnsHeader.Flags);
+}
+
+uint16_t makeResponseFlags(uint16_t requestFlags, DnsReplyCode replyCode)
+{
+	uint16_t responseFlags = 0x8000;		// QR
+	responseFlags |= 0x0400;				// AA
+	responseFlags |= requestFlags & 0x0100; // RD
+	responseFlags |= uint16_t(replyCode) & 0xf;
+	return htons(responseFlags);
 }
 
 } // namespace
@@ -76,6 +96,23 @@ bool DnsServer::start(uint16_t port, const String& domainName, const IpAddress& 
 void DnsServer::onReceive(pbuf* buf, IpAddress remoteIP, uint16_t remotePort)
 {
 	debug_d("DNS REQ from %s:%d", remoteIP.toString().c_str(), remotePort);
+
+	if(buf == nullptr || buf->tot_len == 0 || buf->tot_len > MAX_DNS_PACKET_LENGTH) {
+		return;
+	}
+
+	if(maxRequestsPerSecond != 0) {
+		uint32_t now = millis();
+		uint32_t elapsed = now - requestWindowStart;
+		if(elapsed >= 1000) {
+			requestWindowStart = now;
+			requestCount = 0;
+		}
+		if(requestCount >= maxRequestsPerSecond) {
+			return;
+		}
+		++requestCount;
+	}
 
 	// Allocated buffer with additional room for answer
 	char* buffer = new char[buf->tot_len + MAX_ANSWER_LENGTH];
@@ -98,19 +135,48 @@ void DnsServer::onReceive(pbuf* buf, IpAddress remoteIP, uint16_t remotePort)
 
 size_t DnsServer::processQuestion(char* buffer, size_t requestLen)
 {
-	auto& dnsHeader = *reinterpret_cast<DnsHeader*>(buffer);
-	if(dnsHeader.QR != DNS_QR_QUERY) {
+	if(requestLen < sizeof(DnsHeader)) {
+		debug_w("DNS ignoring, request too short");
+		return 0;
+	}
+	if(requestLen > MAX_DNS_PACKET_LENGTH) {
+		debug_w("DNS ignoring, request too long");
+		return 0;
+	}
+
+	DnsHeader dnsHeader;
+	memcpy(&dnsHeader, buffer, sizeof(dnsHeader));
+	uint16_t flags = getDnsFlags(dnsHeader);
+	if(((flags >> 15) & 1) != DNS_QR_QUERY) {
 		debug_d("DNS ignoring, not QUERY");
 		return 0;
 	}
 
-	String parsedDomainName = getDomainNameWithoutWwwPrefix(buffer, requestLen);
+	String parsedDomainName;
+	size_t questionEnd = 0;
+	if(!getDomainNameWithoutWwwPrefix(buffer, requestLen, parsedDomainName, questionEnd) || questionEnd > requestLen ||
+	   questionEnd + 4 > requestLen) {
+		debug_w("DNS ignoring, malformed question");
+		dnsHeader.Flags = makeResponseFlags(flags, DnsReplyCode::FormError);
+		dnsHeader.QDCount = htons(0);
+		dnsHeader.ANCount = htons(0);
+		dnsHeader.NSCount = htons(0);
+		dnsHeader.ARCount = htons(0);
+		memcpy(buffer, &dnsHeader, sizeof(dnsHeader));
+		return sizeof(DnsHeader);
+	}
+
+	uint16_t questionType = (uint16_t(uint8_t(buffer[questionEnd])) << 8) | uint16_t(uint8_t(buffer[questionEnd + 1]));
+	uint16_t questionClass =
+		(uint16_t(uint8_t(buffer[questionEnd + 2])) << 8) | uint16_t(uint8_t(buffer[questionEnd + 3]));
 	debug_d("DNS REQ for %s", parsedDomainName.c_str());
 
-	if(dnsHeader.OPCode == DNS_OPCODE_QUERY && requestIncludesOnlyOneQuestion(dnsHeader) &&
-	   (domainName == "*" || domainName == parsedDomainName)) {
-		dnsHeader.QR = DNS_QR_RESPONSE;
-		dnsHeader.ANCount = dnsHeader.QDCount;
+	uint16_t opcode = (flags >> 11) & 0xf;
+	if(opcode == DNS_OPCODE_QUERY && questionType == 1 && questionClass == 1 &&
+	   requestIncludesOnlyOneQuestion(dnsHeader) && (domainName == "*" || domainName == parsedDomainName)) {
+		dnsHeader.Flags = makeResponseFlags(flags, DnsReplyCode::NoError);
+		dnsHeader.ANCount = htons(1);
+		memcpy(buffer, &dnsHeader, sizeof(dnsHeader));
 		auto response = &buffer[requestLen];
 		// Set a pointer to the domain name in the question section
 		response[0] = 0xC0;
@@ -124,12 +190,11 @@ size_t DnsServer::processQuestion(char* buffer, size_t requestLen)
 		response[4] = 0x00;
 		response[5] = 0x01;
 
-		// TTL
-		auto ttln = htonl(ttl);
-		response[6] = ttln >> 24;
-		response[7] = ttln >> 16;
-		response[8] = ttln >> 8;
-		response[9] = ttln;
+		// TTL (network byte order)
+		response[6] = ttl >> 24;
+		response[7] = ttl >> 16;
+		response[8] = ttl >> 8;
+		response[9] = ttl;
 
 		// RDATA length
 		response[10] = 0x00;
@@ -144,8 +209,11 @@ size_t DnsServer::processQuestion(char* buffer, size_t requestLen)
 		return requestLen + 16;
 	}
 
-	dnsHeader.QR = DNS_QR_RESPONSE;
-	dnsHeader.RCode = char(errorReplyCode);
-	dnsHeader.QDCount = 0;
+	dnsHeader.Flags = makeResponseFlags(flags, errorReplyCode);
+	dnsHeader.QDCount = htons(0);
+	dnsHeader.ANCount = htons(0);
+	dnsHeader.NSCount = htons(0);
+	dnsHeader.ARCount = htons(0);
+	memcpy(buffer, &dnsHeader, sizeof(dnsHeader));
 	return sizeof(DnsHeader);
 }
