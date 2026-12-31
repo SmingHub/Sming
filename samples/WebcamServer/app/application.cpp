@@ -11,8 +11,38 @@
 
 namespace
 {
+class SampleCamera : public FakeCamera
+{
+public:
+	uint8_t getFramesPerSecond() override
+	{
+		return 24;
+	}
+};
+
+class SampleWebcamStream : public WebcamStream
+{
+public:
+	SampleWebcamStream(CameraInterface& camera, HttpServerConnection& connection) : WebcamStream(camera)
+	{
+		retryTimer.setCallback([](void* arg) { static_cast<HttpServerConnection*>(arg)->commit(); }, &connection);
+	}
+
+protected:
+	void onFrameDeferred(uint32_t delayMs) override
+	{
+		retryTimer.setIntervalMs(delayMs ? delayMs : 1);
+		if(!retryTimer.startOnce()) {
+			debug_e("Failed to schedule webcam stream");
+		}
+	}
+
+private:
+	SimpleTimer retryTimer;
+};
+
 HttpServer server;
-FakeCamera camera;
+SampleCamera camera;
 
 /*
  * default http handler to check if server is up and running
@@ -35,12 +65,15 @@ void onFile(HttpRequest& request, HttpResponse& response)
 	}
 }
 
-void onStream(HttpRequest& request, HttpResponse& response)
+int onStream(HttpServerConnection& connection, HttpRequest& request, HttpResponse& response)
 {
 	Serial.println(_F("perform onCapture()"));
 
-	WebcamStream* stream = new WebcamStream(camera);
-	response.sendDataStream(stream, F("multipart/x-mixed-replace; boundary=") + stream->getBoundary());
+	auto stream = new SampleWebcamStream(camera, connection);
+	if(!response.sendDataStream(stream, F("multipart/x-mixed-replace; boundary=") + stream->getBoundary())) {
+		debug_e("Failed to start webcam stream");
+	}
+	return 0;
 }
 
 void onFavicon(HttpRequest& request, HttpResponse& response)
@@ -51,11 +84,11 @@ void onFavicon(HttpRequest& request, HttpResponse& response)
 // Will be called when station is fully operational
 void startWebServer()
 {
-	// Initialize the camera
-	for(unsigned int i = 1; i < 6; i++) {
-		String s = "img";
+	constexpr unsigned int frameCount = 48;
+	for(unsigned int i = 1; i <= frameCount; i++) {
+		String s = F("img");
 		s.concat(i, DEC, 2);
-		s += ".jpeg";
+		s += F(".jpeg");
 		camera.addImage(s);
 	}
 
