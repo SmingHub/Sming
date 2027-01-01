@@ -163,14 +163,14 @@ public:
 
 protected:
 	void initialize(tcp_pcb* pcb);
-	bool internalConnect(IpAddress addr, uint16_t port);
+	bool internalConnect(IpAddress addr, uint16_t port, err_t* error = nullptr);
 
 	/**
 	 * @brief Release the owned `tcp_pcb` immediately
 	 *
 	 * Detaches all LWIP callbacks and calls `tcp_close()` (falling back to `tcp_abort()`
-	 * on error). Used by synchronous error paths in `connect()`/`listen()` where the
-	 * connection never became usable and no `onClosed()` notification should be fired.
+	 * on error). Used by setup failures in `connect()`/`listen()` and does not invoke
+	 * user callbacks.
 	 */
 	void freePcb();
 

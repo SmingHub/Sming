@@ -439,7 +439,7 @@ void TcpConnection::flush()
 	}
 }
 
-bool TcpConnection::internalConnect(IpAddress addr, uint16_t port)
+bool TcpConnection::internalConnect(IpAddress addr, uint16_t port, err_t* error)
 {
 	NetUtils::FixNetworkRouting();
 	err_t res = tcp_connect(tcp, addr, port, [](void* arg, tcp_pcb* tcp, err_t err) -> err_t {
@@ -454,7 +454,18 @@ bool TcpConnection::internalConnect(IpAddress addr, uint16_t port)
 		}
 	});
 	debug_d("TCP connect result: %d", res);
-	return res == ERR_OK;
+	if(error != nullptr) {
+		*error = res;
+	}
+	if(res == ERR_OK) {
+		return true;
+	}
+
+	debug_tcp_e("connect failed (%d)", res);
+	if(tcp->state == CLOSED) {
+		freePcb();
+	}
+	return false;
 }
 
 err_t TcpConnection::internalOnConnected(err_t err)
@@ -644,7 +655,10 @@ void TcpConnection::internalOnDnsResponse([[maybe_unused]] const char* name, LWI
 		IpAddress ip = *ipaddr;
 		debug_tcp_d("DNS record found: %s = %s", name, ip.toString().c_str());
 
-		internalConnect(ip, port);
+		err_t err;
+		if(!internalConnect(ip, port, &err) && tcp == nullptr) {
+			internalOnError(err);
+		}
 		return;
 	}
 
