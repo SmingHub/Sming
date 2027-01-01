@@ -21,6 +21,9 @@ ARDUINO_LIBRARIES := \
 
 ifeq ($(SMING_ARCH),Host)
 	ARDUINO_LIBRARIES += Hosted
+	ifeq ($(ENABLE_HOSTED),)
+		APP_CFLAGS += -DTEST_HOST_I2C_REPLAY=1
+	endif
 endif
 
 COMPONENT_DEPENDS := \

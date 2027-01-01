@@ -14,4 +14,7 @@ RESOURCE(ut_template1_out1_rst, "ut_template1.out1.rst")
 RESOURCE(image_png, "image.png")
 RESOURCE(multipart_result, "multipart-result.txt")
 
+RESOURCE(i2c_replay_trace, "i2c-replay.trace")
+RESOURCE(i2c_replay_invalid_trace, "i2c-replay-invalid.trace")
+
 } // namespace Resource

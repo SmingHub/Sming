@@ -28,6 +28,9 @@
 #include "Wire.h"
 #include "Digital.h"
 #include <Platform/System.h>
+#ifdef ARCH_HOST
+#include <HostI2cReplay.h>
+#endif
 
 #ifndef FCPU80
 #define FCPU80 80000000L
@@ -74,6 +77,12 @@ void TwoWire::end()
 
 TwoWire::Status TwoWire::status()
 {
+#ifdef ARCH_HOST
+	Status result;
+	if(HostI2cReplay::status(result)) {
+		return result;
+	}
+#endif
 	if(SCL_READ() == 0) {
 		// SCL held low by another device, no procedure available to recover
 		return I2C_SCL_HELD_LOW;
@@ -319,6 +328,12 @@ uint8_t TwoWire::twi_read_byte(bool nack)
 
 TwoWire::Error TwoWire::twi_writeTo(uint8_t address, const uint8_t* buf, size_t len, bool sendStop)
 {
+#ifdef ARCH_HOST
+	Error result;
+	if(HostI2cReplay::write(address, buf, len, sendStop, result)) {
+		return result;
+	}
+#endif
 	if(!twi_write_start()) {
 		return I2C_ERR_LINE_BUSY;
 	}
@@ -350,6 +365,12 @@ TwoWire::Error TwoWire::twi_writeTo(uint8_t address, const uint8_t* buf, size_t 
 
 TwoWire::Error TwoWire::twi_readFrom(uint8_t address, uint8_t* buf, size_t len, bool sendStop)
 {
+#ifdef ARCH_HOST
+	Error result;
+	if(HostI2cReplay::read(address, buf, len, sendStop, result)) {
+		return result;
+	}
+#endif
 	if(!twi_write_start()) {
 		return I2C_ERR_LINE_BUSY;
 	}

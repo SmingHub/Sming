@@ -17,4 +17,8 @@ DECLARE_FSTR(ut_template1_out1_rst) // emit_contents = true
 DECLARE_FSTR(image_png)
 DECLARE_FSTR(multipart_result)
 
+// I2C Traces
+DECLARE_FSTR(i2c_replay_trace)
+DECLARE_FSTR(i2c_replay_invalid_trace)
+
 } // namespace Resource

@@ -8,7 +8,13 @@
 
 // Architecture-specific test modules
 #ifdef ARCH_HOST
+#ifdef TEST_HOST_I2C_REPLAY
+#define XX_HOST_I2C(XX) XX(I2cReplay)
+#else
+#define XX_HOST_I2C(XX)
+#endif
 #define ARCH_TEST_MAP(XX)                                                                                              \
+	XX_HOST_I2C(XX)                                                                                                    \
 	XX_NET(Hosted)                                                                                                     \
 	XX_NET(HttpRequest)                                                                                                \
 	XX_NET(NetworkLeakFree)                                                                                            \

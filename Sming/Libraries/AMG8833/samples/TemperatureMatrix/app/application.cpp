@@ -30,9 +30,11 @@ void loop()
 	int statusCode = sensor.updateThermistorTemperature();
 	Serial.println(sensor.getErrorDescription(statusCode));
 
-	Serial.print("Thermistor temp: ");
-	Serial.print(sensor.thermistorTemperature);
-	Serial.println("°C");
+	if(statusCode == int(Melopero_AMG8833_ERROR_CODE::NO_ERROR)) {
+		Serial.print("Thermistor temp: ");
+		Serial.print(sensor.thermistorTemperature);
+		Serial.println("°C");
+	}
 
 	//Check if an interrupt occurred.
 	//The interrupt occurred flag gets set by the interrupt service routine
@@ -45,6 +47,9 @@ void loop()
 		Serial.print("Updating interrupt matrix ... ");
 		statusCode = sensor.updateInterruptMatrix();
 		Serial.println(sensor.getErrorDescription(statusCode));
+		if(statusCode != int(Melopero_AMG8833_ERROR_CODE::NO_ERROR)) {
+			return;
+		}
 
 		//Print out the interrupt matrix.
 		Serial.println("Interrupt Matrix: ");
@@ -62,6 +67,7 @@ void loop()
 
 void init()
 {
+	Serial.begin(SERIAL_BAUD_RATE);
 	Wire.begin();
 	sensor.initI2C();
 	// To use Wire1 (I2C-1):
