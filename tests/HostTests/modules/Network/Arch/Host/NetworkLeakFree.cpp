@@ -7,6 +7,7 @@
 
 #include <lwip/tcp.h>
 #include <lwip/udp.h>
+#include <malloc_count.h>
 
 /*
  * Regression tests for the leak-free contract of TcpConnection, TcpServer,
@@ -22,6 +23,63 @@
 
 namespace
 {
+class NoRoute
+{
+public:
+	NoRoute() : interfaces(netif_list), defaultInterface(netif_default)
+	{
+		netif_list = nullptr;
+		netif_default = nullptr;
+	}
+
+	~NoRoute()
+	{
+		netif_list = interfaces;
+		netif_default = defaultInterface;
+	}
+
+private:
+	netif* interfaces;
+	netif* defaultInterface;
+};
+
+class ConnectProbe : public TcpConnection
+{
+public:
+	using TcpConnection::internalOnDnsResponse;
+	using TcpConnection::TcpConnection;
+
+	bool hasPcb() const
+	{
+		return tcp != nullptr;
+	}
+
+	bool prepareDns()
+	{
+		auto pcb = tcp_new();
+		if(pcb == nullptr) {
+			return false;
+		}
+		initialize(pcb);
+		return true;
+	}
+
+	err_t error = ERR_OK;
+	unsigned errorCount = 0;
+	Delegate<void(err_t)> failed;
+
+protected:
+	void onError(err_t err) override
+	{
+		error = err;
+		++errorCount;
+		TcpConnection::onError(err);
+		if(failed) {
+			failed(err);
+		}
+	}
+};
+
 size_t countTcpPcbs()
 {
 	size_t n = 0;
@@ -119,7 +177,11 @@ public:
 
 			// Second server tries the same port -> tcp_bind() fails -> freePcb() must run.
 			auto server2 = new TcpServer();
-			REQUIRE(!server2->listen(kTestPort));
+			auto heapBefore = MallocCount::getCurrent();
+			bool listening = server2->listen(kTestPort);
+			auto heapAfter = MallocCount::getCurrent();
+			REQUIRE(!listening);
+			REQUIRE_EQ(heapAfter, heapBefore);
 			// server2 had no successful listen, so its pcb must already be gone.
 			REQUIRE_EQ(countTcpPcbs(), afterFirst);
 			delete server2; // no connections, direct delete is legal before shutdown()
@@ -143,6 +205,77 @@ public:
 
 			delete conn;
 			REQUIRE_EQ(countTcpPcbs(), baseline);
+		}
+
+		TEST_CASE("TcpConnection: immediate IP and hostname connect failures release the pcb")
+		{
+			for(bool hostname : {false, true}) {
+				auto conn = std::make_unique<ConnectProbe>(false);
+				auto heapBefore = MallocCount::getCurrent();
+				bool connected;
+				{
+					NoRoute noRoute;
+					connected = hostname ? conn->connect(F("192.0.2.1"), kTestPort)
+										 : conn->connect(IpAddress{192, 0, 2, 1}, kTestPort);
+				}
+				auto heapAfter = MallocCount::getCurrent();
+				REQUIRE(!connected);
+				REQUIRE(!conn->hasPcb());
+				REQUIRE_EQ(conn->errorCount, 0U);
+				REQUIRE_EQ(heapAfter, heapBefore);
+			}
+		}
+
+		TEST_CASE("TcpConnection: connect failure after DNS releases the pcb and reports the error")
+		{
+			auto conn = std::make_unique<ConnectProbe>(false);
+			auto heapBefore = MallocCount::getCurrent();
+			REQUIRE(conn->prepareDns());
+			ip_addr_t addr = IpAddress{192, 0, 2, 1};
+			{
+				NoRoute noRoute;
+				conn->internalOnDnsResponse(_F("connect-failure.test"), &addr, kTestPort);
+			}
+			auto heapAfter = MallocCount::getCurrent();
+			REQUIRE(!conn->hasPcb());
+			REQUIRE_EQ(conn->errorCount, 1U);
+			REQUIRE_EQ(conn->error, ERR_RTE);
+			REQUIRE_EQ(heapAfter, heapBefore);
+		}
+
+		TEST_CASE("TcpConnection: DNS connect error handler can close a self-destructing connection")
+		{
+			auto heapBefore = MallocCount::getCurrent();
+			auto conn = new ConnectProbe(true);
+			bool destroyed = false;
+			bool destroyedInHandler = false;
+			bool handlerReturned = false;
+			bool destroyedAfterHandler = false;
+			unsigned errors = 0;
+			err_t error = ERR_OK;
+			conn->failed = [&](err_t err) {
+				++errors;
+				error = err;
+				conn->close();
+				destroyedInHandler = destroyed;
+				handlerReturned = true;
+			};
+			conn->setDestroyedDelegate([&](TcpConnection&) {
+				destroyed = true;
+				destroyedAfterHandler = handlerReturned;
+			});
+			REQUIRE(conn->prepareDns());
+			ip_addr_t addr = IpAddress{192, 0, 2, 1};
+			{
+				NoRoute noRoute;
+				conn->internalOnDnsResponse(_F("connect-failure.test"), &addr, kTestPort);
+			}
+			auto heapAfter = MallocCount::getCurrent();
+			REQUIRE_EQ(errors, 1U);
+			REQUIRE_EQ(error, ERR_RTE);
+			REQUIRE(!destroyedInHandler);
+			REQUIRE(destroyedAfterHandler);
+			REQUIRE_EQ(heapAfter, heapBefore);
 		}
 
 		TEST_CASE("Repeated UdpConnection create/destroy does not leak pcbs")

@@ -298,6 +298,16 @@ cleanup helper. In Sming this is :cpp:func:`TcpConnection::freePcb`:
 Rule of thumb: if an allocation can succeed in a function body, the function
 must have exactly one cleanup path that frees it on every subsequent error.
 
+When :cpp:func:`TcpConnection::connect` returns ``false`` during setup, the
+unconnected pcb has already been released. No error callback or automatic
+self-destruction is triggered: the caller still owns the connection object.
+A rejected attempt to connect an already-active pcb leaves that connection intact.
+
+If DNS resolution was asynchronous, ``connect()`` has already returned ``true``.
+An immediate ``tcp_connect()`` failure after resolution releases the unconnected
+pcb and delivers the lwIP error through ``onError()``. Automatic self-destruction
+is deferred until the error handler returns, as for other asynchronous TCP errors.
+
 2. Beware of lwIP functions that free the pcb on success *or* on failure
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

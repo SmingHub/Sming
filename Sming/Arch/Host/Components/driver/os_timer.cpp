@@ -37,14 +37,15 @@ void os_timer_arm_ticks(os_timer_t* ptimer, uint32_t ticks, bool repeat_flag)
 	assert(ptimer != nullptr);
 	//	assert(time <= MAX_OS_TIMER_INTERVAL_US);
 
+	mutex.lock();
 	os_timer_disarm(ptimer);
 	ptimer->timer_period = repeat_flag ? ticks : 0;
-	mutex.lock();
 	timer_insert(hw_timer2_read() + ticks, ptimer);
+	bool isNext = (timer_list == ptimer);
 	mutex.unlock();
 
 	// Kick main thread (which services timers) if we're due next
-	if(timer_list == ptimer) {
+	if(isNext) {
 		host_thread_kick();
 	}
 }
@@ -67,6 +68,7 @@ void os_timer_disarm(struct os_timer_t* ptimer)
 {
 	assert(ptimer != nullptr);
 
+	// Disarmed timers can be configured before Host thread startup.
 	if(intptr_t(ptimer->timer_next) == -1) {
 		return;
 	}
@@ -108,7 +110,9 @@ void os_timer_done(struct os_timer_t* ptimer)
 
 int64_t host_service_timers_us()
 {
+	mutex.lock();
 	if(timer_list == nullptr) {
+		mutex.unlock();
 		return -1;
 	}
 
@@ -116,11 +120,11 @@ int64_t host_service_timers_us()
 	auto t = timer_list;
 	int ticks = t->timer_expire - ticks_now;
 	if(ticks > 0) {
+		mutex.unlock();
 		// Round up so the event loop can sleep until the timer is due.
 		return (uint64_t(ticks) * 1000000 + HW_TIMER2_CLK - 1) / HW_TIMER2_CLK;
 	}
 
-	mutex.lock();
 	// Pop timer from queue
 	timer_list = t->timer_next;
 	t->timer_next = reinterpret_cast<os_timer_t*>(-1);
@@ -128,10 +132,12 @@ int64_t host_service_timers_us()
 	if(t->timer_period != 0) {
 		timer_insert(t->timer_expire + t->timer_period, t);
 	}
+	auto callback = t->timer_func;
+	auto arg = t->timer_arg;
 	mutex.unlock();
 
-	if(t->timer_func != nullptr) {
-		t->timer_func(t->timer_arg);
+	if(callback != nullptr) {
+		callback(arg);
 	}
 
 	// Call again soon as poss.
