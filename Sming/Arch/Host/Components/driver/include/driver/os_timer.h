@@ -28,6 +28,8 @@ typedef void os_timer_func_t(void* timer_arg);
  * The Espressif implementation orders the list according to next expiry time.
  * os_timer_setfn and os_timer_disarm set timer_next to -1
  * When expired, timer_next is 0
+ * @note Queue updates and expiry selection are synchronized with Host interrupt threads.
+ * Callbacks run outside the queue lock; disarming does not wait for an already dispatched callback.
  */
 struct os_timer_t {
 	/// If disarmed, set to -1, otherwise points to the next queued timer (or NULL if last in the list)
