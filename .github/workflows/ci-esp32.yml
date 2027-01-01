@@ -8,6 +8,11 @@ on:
   pull_request:
     branches: [ develop ]
 
+permissions:
+  contents: read
+  # The build deletes the previous compiler cache on the default branch
+  actions: write
+
 jobs:
   build:
     strategy:
@@ -40,10 +45,12 @@ jobs:
         git config --global --add core.autocrlf input
 
     - name: Checkout code
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Setup python
-      uses: actions/setup-python@v7
+      uses: actions/setup-python@v7.1.0
       with:
         python-version: '3.12'
 
@@ -53,7 +60,7 @@ jobs:
         sudo chown $USER /opt
 
     - name: Cache ESP-IDF and build tools
-      uses: actions/cache@v6
+      uses: actions/cache@v6.1.0
       with:
         path: |
           /opt/esp-idf-${{ matrix.idf_version }}
@@ -73,7 +80,7 @@ jobs:
 
     - name: Restore Compiler Cache
       id: ccache
-      uses: actions/cache/restore@v5
+      uses: actions/cache/restore@v5.1.0
       with:
         path: ${{ env.CCACHE_DIR }}
         key: ${{ matrix.os }}-ccache-${{ matrix.variant }}-${{ matrix.idf_version }}
@@ -108,7 +115,7 @@ jobs:
 
     - name: Save Compiler Cache
       if: github.ref_name == github.event.repository.default_branch || !steps.ccache.outputs.cache-hit
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@v5.1.0
       with:
         path: ${{ env.CCACHE_DIR }}
         key: ${{ steps.ccache.outputs.cache-primary-key }}

@@ -13,6 +13,10 @@ on:
           - idf-tools
           - ccache+idf
 
+permissions:
+  # Lists and deletes caches
+  actions: write
+
 jobs:
   cleanup:
     runs-on: ubuntu-latest

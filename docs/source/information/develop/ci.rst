@@ -82,6 +82,17 @@ Spelling Check
       Run for all pull requests and merge to develop.
 
 
+Action versions
+---------------
+
+The commit of every action used by these workflows is recorded in ``.github/workflows/actions.lock``.
+A job fails if its workflow uses an action version missing from that list, so after changing a ``uses:``
+line update the file and commit it with the workflow::
+
+      gh extension install github/gh-actions-lock
+      gh actions-lock
+
+
 Esp32 IDF and tools cleaning
 ----------------------------
 
