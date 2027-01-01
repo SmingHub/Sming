@@ -6,13 +6,16 @@
 
 #include <Wire.h>
 
+class IDataSourceStream;
+
 namespace HostI2cReplay
 {
 /**
- * @brief Open a transaction trace, replacing any previous replay.
- * @retval false The trace could not be opened; subsequent transactions fail.
+ * @brief Load a transaction trace, replacing any previous replay.
+ * @retval false The trace is invalid; subsequent transactions fail.
  */
-bool load(const char* path);
+bool load(IDataSourceStream* source);
+bool load(IDataSourceStream& source);
 
 /**
  * @brief Disable replay and restore the normal Host I2C behavior.

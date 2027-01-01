@@ -4,8 +4,10 @@
 
 #include "HostI2cReplay.h"
 #include <hostlib/hostmsg.h>
+#include <Data/Stream/DataSourceStream.h>
+#include <Data/Stream/HostFileStream.h>
 #include <cstdlib>
-#include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -14,7 +16,8 @@ namespace
 {
 enum class State { Uninitialized, Disabled, Ready, Failed };
 
-std::ifstream trace;
+IDataSourceStream* trace;
+std::unique_ptr<IDataSourceStream> traceOwner;
 std::string tracePath;
 unsigned lineNumber;
 State state{State::Uninitialized};
@@ -70,8 +73,19 @@ bool parseNumber(const std::string& token, unsigned max, unsigned& result)
 bool nextTransaction(Transaction& transaction)
 {
 	std::string line;
-	while(std::getline(trace, line)) {
+	while(true) {
+		int c = trace->read();
+		if(c != -1 && c != '\n') {
+			line += char(c);
+			continue;
+		}
+		if(c == -1 && line.empty()) {
+			break;
+		}
 		++lineNumber;
+		if(!line.empty() && line.back() == '\r') {
+			line.pop_back();
+		}
 		auto comment = line.find('#');
 		if(comment != std::string::npos) {
 			line.erase(comment);
@@ -83,6 +97,7 @@ bool nextTransaction(Transaction& transaction)
 			fields.push_back(field);
 		}
 		if(fields.empty()) {
+			line.clear();
 			continue;
 		}
 
@@ -114,7 +129,7 @@ bool nextTransaction(Transaction& transaction)
 		}
 		return true;
 	}
-	fail(trace.bad() ? "error reading trace" : "end of trace");
+	fail(trace->isFinished() ? "end of trace" : "error reading trace");
 	return false;
 }
 
@@ -125,7 +140,8 @@ bool enabled()
 		if(path == nullptr) {
 			state = State::Disabled;
 		} else {
-			HostI2cReplay::load(path);
+			traceOwner.reset(new HostFileStream(path));
+			HostI2cReplay::load(traceOwner.get());
 		}
 	}
 	return state != State::Disabled;
@@ -176,28 +192,42 @@ bool replay(char direction, uint8_t address, const uint8_t* written, uint8_t* re
 
 namespace HostI2cReplay
 {
-bool load(const char* path)
+bool load(IDataSourceStream* source)
 {
-	trace.close();
-	trace.clear();
-	tracePath = path == nullptr ? "" : path;
 	lineNumber = 0;
-	if(tracePath.empty()) {
-		fail("trace path is empty");
+	if(source == nullptr || !source->isValid()) {
+		if(source == traceOwner.get()) {
+			trace = source;
+		} else {
+			traceOwner.reset();
+			trace = source;
+		}
+		tracePath = trace == nullptr ? "" : trace->getName().c_str();
+		fail("invalid trace stream");
 		return false;
 	}
-	trace.open(tracePath);
-	if(!trace.is_open()) {
-		fail("cannot open trace");
+	if(traceOwner && source != traceOwner.get()) {
+		traceOwner.reset();
+	}
+	trace = source;
+	tracePath = trace->getName().c_str();
+	if(source->seekFrom(0, SeekOrigin::Start) < 0) {
+		fail("cannot seek trace");
 		return false;
 	}
 	state = State::Ready;
 	return true;
 }
 
+bool load(IDataSourceStream& source)
+{
+	return load(&source);
+}
+
 void disable()
 {
-	trace.close();
+	traceOwner.reset();
+	trace = nullptr;
 	state = State::Disabled;
 }
 

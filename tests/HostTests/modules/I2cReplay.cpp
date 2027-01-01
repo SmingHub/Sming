@@ -2,12 +2,15 @@
 
 #include <HostTests.h>
 #include <HostI2cReplay.h>
+#include <Data/Stream/HostFileStream.h>
+#include <Data/Stream/DataSourceStream.h>
+#include <FlashString/Stream.hpp>
 #include <Wire.h>
 
 namespace
 {
-constexpr const char* tracePath = PROJECT_DIR "/resource/i2c-replay.trace";
-constexpr const char* malformedPath = PROJECT_DIR "/resource/i2c-replay-invalid.trace";
+FSTR::Stream traceStream(Resource::i2c_replay_trace);
+FSTR::Stream malformedStream(Resource::i2c_replay_invalid_trace);
 } // namespace
 
 class I2cReplayTest : public TestGroup
@@ -21,7 +24,7 @@ public:
 	{
 		TEST_CASE("Transactions and recorded device errors")
 		{
-			REQUIRE(HostI2cReplay::load(tracePath));
+			REQUIRE(HostI2cReplay::load(traceStream));
 			REQUIRE(Wire.status() == TwoWire::I2C_OK);
 			REQUIRE(Wire.requestFrom(uint8_t(0x69), uint8_t(0), true) == 0);
 			Wire.beginTransmission(0x69);
@@ -50,7 +53,7 @@ public:
 
 		TEST_CASE("Mismatches and exhausted traces fail closed")
 		{
-			REQUIRE(HostI2cReplay::load(tracePath));
+			REQUIRE(HostI2cReplay::load(traceStream));
 			Wire.beginTransmission(0x68);
 			Wire.write(uint8_t(0x0e));
 			REQUIRE(Wire.endTransmission(false) == TwoWire::I2C_ERR_LINE_BUSY);
@@ -58,31 +61,32 @@ public:
 			Wire.write(uint8_t(0x0e));
 			REQUIRE(Wire.endTransmission(false) == TwoWire::I2C_ERR_LINE_BUSY);
 
-			REQUIRE(HostI2cReplay::load(tracePath));
+			REQUIRE(HostI2cReplay::load(traceStream));
 			Wire.beginTransmission(0x69);
 			Wire.write(uint8_t(0x0f));
 			REQUIRE(Wire.endTransmission(false) == TwoWire::I2C_ERR_LINE_BUSY);
 
-			REQUIRE(HostI2cReplay::load(tracePath));
+			REQUIRE(HostI2cReplay::load(traceStream));
 			Wire.beginTransmission(0x69);
 			Wire.write(uint8_t(0x0e));
 			REQUIRE(Wire.endTransmission(true) == TwoWire::I2C_ERR_LINE_BUSY);
 
-			REQUIRE(HostI2cReplay::load(tracePath));
+			REQUIRE(HostI2cReplay::load(traceStream));
 			REQUIRE(Wire.requestFrom(uint8_t(0x69), uint8_t(1), true) == 0);
 
-			REQUIRE(HostI2cReplay::load(tracePath));
+			REQUIRE(HostI2cReplay::load(traceStream));
 			Wire.beginTransmission(0x69);
 			REQUIRE(Wire.endTransmission(false) == TwoWire::I2C_ERR_LINE_BUSY);
 		}
 
 		TEST_CASE("Invalid and missing traces fail closed")
 		{
-			REQUIRE(HostI2cReplay::load(malformedPath));
+			REQUIRE(HostI2cReplay::load(malformedStream));
 			Wire.beginTransmission(0x69);
 			Wire.write(uint8_t(0x0e));
 			REQUIRE(Wire.endTransmission(false) == TwoWire::I2C_ERR_LINE_BUSY);
-			REQUIRE(!HostI2cReplay::load(PROJECT_DIR "/resource/no-such-i2c-trace"));
+			HostFileStream missing(PROJECT_DIR "/resource/no-such-i2c-trace");
+			REQUIRE(!HostI2cReplay::load(missing));
 			Wire.beginTransmission(0x69);
 			REQUIRE(Wire.endTransmission() == TwoWire::I2C_ERR_LINE_BUSY);
 		}
